@@ -5,6 +5,7 @@
 - Never commit with `--no-verify`, and never override `core.hooksPath`. The gitleaks `pre-commit` hook in `.githooks/` must run on every commit.
 - Never push with `--no-verify`. The gitleaks `pre-push` hook in `.githooks/` must run on every push.
 - Never change a file in `.githooks/` without the owner's approval. Every file there is part of the secret scan or of its tests.
+- Never change `.claude/settings.json` without the owner's approval. It holds the deny rule for the secret files.
 - Never add a `.gitattributes`, `.gitleaks.toml` or `.gitleaksignore` file without the owner's approval. Each can hide content from the secret scan.
 - Never read, print or copy a secret file or a secret value. This holds for every tool, and for every shell command.
 
