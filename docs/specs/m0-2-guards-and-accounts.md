@@ -12,6 +12,8 @@ Amended by the owner on 2026-11-29, after the review of the `pre-push` hook: wha
 
 Amended by the owner on 2026-11-29, after the same review: the limit of the remote-tracking refs and two effects of scan 1 (section 8).
 
+Amended by the owner on 2026-11-29, after the review of the real-secret check: what the check does beyond its first description (sections 5, 6 and 8).
+
 The slice has two parts, in this order. Part 1 is the guard work. Part 2 is the accounts. No key exists before part 1 passes its review.
 
 ## 1. Observable result
@@ -89,6 +91,14 @@ The secret scan gains rules for the two formats. A second hook scans every commi
 - **The `pre-commit` hook.** Both of its scans receive the tracked config. Its comment lists the new cover and the limits that remain.
 - **Tests are tracked.** One script runs every case of section 6 through real git commands and prints pass or fail for each case. It builds every token-shaped string at runtime, so no such string enters a tracked file. It is a build guard.
 - **The real-secret check (new in this spec).** A small tracked script reads one secret from standard input, runs the scan with the tracked config and prints only "blocked" or "not blocked". The owner runs it in the owner's own terminal, once for each real secret, and reports the result. No agent runs it on a real secret.
+- **What the review of the real-secret check added (owner, 2026-11-29).** The check does seven things that the point above does not name. The review of its ticket proved the gaps of points 2, 4, 6 and 7 with strings that it built at runtime.
+  1. **Three results.** The exit status is 0 for "blocked", 1 for "not blocked" and 2 for an error. An error prints a short message and no result. The check gives the error for an empty input, a missing gitleaks, a scan that fails, and a config that fails the shared config check. So it never reports on a run that did not scan.
+  2. **The root files.** A `.gitleaks.toml` or a `.gitleaksignore` file at the repository root gives the error, as it blocks a commit and a push. Without this, an ignore file gave "not blocked" for a token.
+  3. **A terminal as the input.** The check gives the error when its input is a terminal and not a pipe, so nobody types the value on the screen.
+  4. **The lead of scan 1.** The check puts the same lead of newlines before the input as scan 1 of the hooks, and it gives the error when the lead has a wrong length. Without the lead, an input that starts with the marker of a binary format gave "not blocked".
+  5. **No file and no output.** The check makes no file, and the value reaches gitleaks through a pipe. All output of gitleaks is discarded.
+  6. **The shell does not show the value.** The trace of the shell is off, and so is the export of every variable. The value is an argument of the shell's own `printf` only, which starts no program, so no process list shows it. The review found that the environment of gitleaks held the value with the export on, and that a function with the name `printf` could get the value.
+  7. **A NUL byte.** A NUL byte of the input becomes a newline. A shell drops a NUL byte from a value, so the first version joined a token that had a NUL byte after each character, and it reported "blocked" for text that the hooks miss.
 - **Rules for coding agents.** The Guards section of `CLAUDE.md` gains three rules: never push with `--no-verify`; never change a file in `.githooks/` without the owner's approval; never read, print or copy a secret file or a secret value.
 - **A deny rule for the agents' file tools (new in this spec).** A tracked Claude Code settings file denies the agents' file tools access to the secret files that `.gitignore` lists. Whether the rule also stops a shell command is checked in the ticket and recorded; the `CLAUDE.md` rule covers the rest. The file joins the public list of plan.md section 7.
 - **plan.md.** Section 9.3: the build guards become every file in `.githooks/` and the Claude Code settings file, and the M0 row of the checks table names both hooks. Section 7: the secret scanner paragraph names the tracked config and the `pre-push` hook. Section 11: the hosting candidates bullet links to its answer.
@@ -157,6 +167,19 @@ A good test here runs the real hook through a real git command and checks only w
 | Push: clean commits, on an existing branch and on a new branch | Passes |
 | Push: the deletion of a remote branch | Passes |
 | The repository: `gitleaks git` over the history and `gitleaks stdin` over every tracked file, each with the tracked config | No leak |
+| Check: a Postgres URL with a password, the shape of a Turnstile secret key, and a token that a default rule covers | "blocked" |
+| Check: the shape of a Turnstile site key, and a Postgres URL with no password | "not blocked" |
+| Check: an empty input | The error |
+| Check: gitleaks is missing or fails at the scan, or the tracked config is missing or fails the shared config check | The error |
+| Check: a root config file or a root ignore file of gitleaks is present | The error |
+| Check: the input is a terminal | The error |
+| Check: a token after the marker of a binary format | "blocked" |
+| Check: a token with a NUL byte after each character | "not blocked" |
+| Check: the lead of newlines cannot be made | The error |
+| Check: the output, also with a trace of the shell and with a gitleaks that prints its input | Holds no part of the input |
+| Check: the environment of gitleaks, with the export of every variable on | Does not hold the input |
+| Check: a function with the name `printf` | Does not get the input |
+| Check: the input of gitleaks | A pipe, and no file holds the input after the run |
 
 **Pass or fail criteria, the real secrets.** The owner runs the real-secret check and reports each result. The value never appears in a session.
 
@@ -199,6 +222,7 @@ A good test here runs the real hook through a real git command and checks only w
 - **When the `pre-push` hook blocks a push.** The secret is already in a local commit. Removing it rewrites the branch, and a force-push is not allowed. So the case comes to the owner as a decision brief, and the secret is revoked first.
 - **The M0-1 hook stays in force** on `main` until this slice merges. The new hooks run in the slice's own worktree from the first guard commit.
 - **A rule that fails a real secret** is fixed in this slice, on the same branch, and the test script gains the case.
+- **What the real-secret check does not prove.** It scans the secret alone on one line. A rule that needs a certain character after the value can still miss the same value in a file. gitleaks reads a pipe in parts, so a secret that is longer than 25,000 bytes, or that holds an empty line, can sit on a cut. The check that the shell's own `printf` exists has no test case, because every shell of the test machine has one.
 
 ## 9. High-risk mark
 
