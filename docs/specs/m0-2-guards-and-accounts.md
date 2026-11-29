@@ -6,6 +6,8 @@ Approved by the owner on 2026-11-29, with the time box and the pass or fail crit
 
 Amended by the owner on 2026-11-29, after the review of the first guard ticket: the canary scan, the wider patterns of both rules and the read boundary of scan 1 (sections 5, 6 and 8).
 
+Amended by the owner on 2026-11-29, after the review of the canary scan and the read boundary: the marker of a binary format in the text of scan 1 (sections 5 and 6), and what the canary scan proves (section 8).
+
 The slice has two parts, in this order. Part 1 is the guard work. Part 2 is the accounts. No key exists before part 1 passes its review.
 
 ## 1. Observable result
@@ -68,6 +70,7 @@ The secret scan gains rules for the two formats. A second hook scans every commi
   ```
 
 - **Scan 1 and the read boundary (owner, 2026-11-29).** Scan 1 of each hook gives text to `gitleaks stdin`. A probe on 2026-11-29 (gitleaks 8.30.1) showed that gitleaks reads that text in pieces: it reads 100 KB, reads up to 25 KB more to find an empty line, and cuts there. With no empty line it cuts at about 125 KB, and it misses a token that sits on the cut. Scan 2 does not close this gap, because the default rules make `gitleaks git` skip some file names, such as `package-lock.json`. So scan 1 prepares its text first, so that no token of 8,000 characters or fewer sits on a cut, also inside one very long line. The preparation is one shared module, and scan 1 of both hooks uses it.
+- **Scan 1 and the marker of a binary format (owner, 2026-11-29).** A second probe on the same day showed that `gitleaks stdin` scans nothing when its first read holds the marker of a binary format. It looks at the first bytes and at fixed places, such as byte 128, byte 257 and byte 32,769, and it reports no leak. So a marker in the text could hide every token from scan 1. The preparation of scan 1 also closes this gap: no part of the text is in the first read of gitleaks.
 
 - **A `pre-push` hook (owner, 2026-11-29).** A tracked hook in `.githooks/` scans the commits that a push would add to the remote. For a new branch these are the commits that no remote-tracking ref holds. It scans their messages too. It covers a commit made with `--no-verify`, by a rebase or by `git am`.
 - **Two scans in the `pre-push` hook.** A probe on 2026-11-29 showed three gaps in `gitleaks git`: it skips some file names, such as `package-lock.json`; it misses a secret that only a merge commit brings in; it does not read commit messages. So scan 1 writes the pushed commits as plain text, messages and patches together and each merge commit against each parent, and reads that text with `gitleaks stdin`. Scan 2 is `gitleaks git` over the same commits, as the second net that the `pre-commit` hook already keeps. The hook blocks the push when either scan finds a leak.
@@ -120,6 +123,7 @@ A good test here runs the real hook through a real git command and checks only w
 | Commit: the tracked config fails the canary scan, because the default rules are off or a rule of the config is made narrower | Blocked |
 | Commit: a token on the read boundary of scan 1, in a file that `gitleaks git` skips by name | Blocked |
 | Commit: a token on the read boundary of scan 1, inside one very long line | Blocked |
+| Commit: a token after the marker of a binary format in the text of scan 1, in a file that `gitleaks git` skips by name | Blocked |
 | Push: a secret in a commit that was made with `--no-verify` | Blocked |
 | Push: a secret in a commit that was applied with `git am` | Blocked |
 | Push: a secret in a commit message only | Blocked |
@@ -169,7 +173,7 @@ A good test here runs the real hook through a real git command and checks only w
 - **Limits that remain.** `git push --no-verify` skips the `pre-push` hook. No hook runs for a merge made on GitHub. The scans still miss text that is not UTF-8, compressed or encoded content, a file that Git LFS stores, and a format with no rule. GitHub push protection is the next line; whether it covers a Neon URL is not verified.
 - **Rule 1 also blocks a local database URL** whose password has six or more characters. No allow path exists, so an example file uses a URL with no password. M1 meets this first.
 - **Rule 1 also blocks a URL template.** A probe on 2026-11-29 showed that a placeholder in the password position counts as a password: `{password}`, `{settings.password}` and `<password>` are all blocked. A shell variable such as `${PGPASSWORD}` passes. So application code holds the whole URL in one variable and does not build it from parts. M1 meets this first.
-- **What the canary scan does not prove.** It proves three formats. A config change that weakens another default rule still passes both checks, so every change to the config needs the owner's review.
+- **What the canary scan does not prove.** It proves three strings, one for each format. A rule that is made narrower can still find its canary, and a config change that weakens another default rule still passes both checks. So every change to the config needs the owner's review.
 - **When the `pre-push` hook blocks a push.** The secret is already in a local commit. Removing it rewrites the branch, and a force-push is not allowed. So the case comes to the owner as a decision brief, and the secret is revoked first.
 - **The M0-1 hook stays in force** on `main` until this slice merges. The new hooks run in the slice's own worktree from the first guard commit.
 - **A rule that fails a real secret** is fixed in this slice, on the same branch, and the test script gains the case.
