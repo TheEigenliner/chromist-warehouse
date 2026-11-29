@@ -386,7 +386,7 @@ add_rule_line turnstile-secret-key 'keywords = ["turnstile"]'
 expect_config_block "the Turnstile rule is made narrower, with keywords"
 
 new_repo
-change_config '/^regex = .*0x4AAAAAAA/ { sub(/0x4/, "\\\\b0x4") } { print }'
+change_config '/^regex = .*0x4AAAAAAA/ { sub(/0x4/, "\\b0x4") } { print }'
 expect_config_block "the Turnstile rule is made narrower, to a word boundary"
 
 new_repo
