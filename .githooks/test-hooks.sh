@@ -140,24 +140,50 @@ expect passes "a clean commit that only deletes a file" "$repo"
 
 # --- The two rules of the tracked config.
 
-for scheme in postgres postgresql postgresql+psycopg; do
+for scheme in postgres postgresql postgresql+psycopg postgresql+psycopg_async POSTGRES; do
   new_repo
   plant "$repo" settings.txt "DATABASE_URL=${scheme}${sep}${with_password}"
   expect blocked "a Postgres URL with a password, scheme $scheme" "$repo"
 done
 
 new_repo
+plant "$repo" settings.txt "DATABASE_URL=postgres${sep}:${password}@db.example.invalid/shop"
+expect blocked "a Postgres URL with a password and an empty user name" "$repo"
+
+for quote in '"' "'"; do
+  new_repo
+  plant "$repo" settings.txt "DATABASE_URL=postgres${sep}app:ab${quote}${password}@db.example.invalid/shop"
+  expect blocked "a Postgres URL with the quote $quote in the password" "$repo"
+done
+
+new_repo
 plant "$repo" settings.txt "DATABASE_URL=postgres${sep}${no_password}
 DATABASE_URL=postgresql${sep}${no_password}
-DATABASE_URL=postgresql+psycopg${sep}${no_password}"
-expect passes "a Postgres URL with no password, all three schemes" "$repo"
+DATABASE_URL=postgresql+psycopg${sep}${no_password}
+DATABASE_URL=postgresql+psycopg_async${sep}${no_password}
+DATABASE_URL=POSTGRES${sep}${no_password}
+DATABASE_URL=postgres${sep}app@localhost:5432/shop"
+expect passes "a Postgres URL with no password, in every scheme form" "$repo"
+
+new_repo
+plant "$repo" db.py "url = \"postgres${sep}app:\"+password+\"@db.example.invalid/shop\""
+expect passes "a Postgres URL that code joins around a variable" "$repo"
 
 new_repo
 plant "$repo" notes.txt "widget ${turnstile_secret}"
 expect blocked "the shape of a Turnstile secret key, ${#turnstile_secret} characters" "$repo"
 
 new_repo
-plant "$repo" page.html "<div class=\"cf-turnstile\" data-sitekey=\"${turnstile_site}\"></div>"
+plant "$repo" notes.txt "widget_${turnstile_secret}"
+expect blocked "the shape of a Turnstile secret key after an underscore" "$repo"
+
+new_repo
+plant "$repo" notes.txt "first\\n${turnstile_secret}"
+expect blocked "the shape of a Turnstile secret key after an escaped newline" "$repo"
+
+new_repo
+plant "$repo" page.html "<div class=\"cf-turnstile\" data-sitekey=\"${turnstile_site}\"></div>
+widget_${turnstile_site}"
 expect passes "the shape of a Turnstile site key, ${#turnstile_site} characters" "$repo"
 
 # --- The default rules.

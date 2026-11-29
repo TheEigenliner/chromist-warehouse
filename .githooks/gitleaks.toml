@@ -10,18 +10,21 @@ title = "Chromist Warehouse secret scan"
 [extend]
 useDefault = true
 
-# The password is six or more characters after the user name. A URL with no
-# password passes. The scheme may carry a driver suffix, as in
-# postgresql+psycopg.
+# The password is six or more characters after the colon. A URL with no
+# password passes. The scheme is in any letter case and may carry a driver
+# suffix, as in postgresql+psycopg_async. The user name may be empty. The
+# password may hold a quote but does not start with one, so a string that
+# code joins around a variable passes.
 [[rules]]
 id = "postgres-url-password"
 description = "A Postgres URL with a password"
-regex = '''postgres(?:ql)?(?:\+[a-z0-9]+)?://[^:/\s"'@]+:([^@\s"']{6,})@'''
+regex = '''(?i)postgres(?:ql)?(?:\+[a-z0-9_]+)?://[^:/\s"'@]*:([^@\s"'][^@\s]{5,})@'''
 
 # Cloudflare's published test keys show two lengths: 24 characters for a site
 # key and 35 for a secret key. The rule needs 35 or more, so a site key
-# passes. The prefix is an assumption until a real key confirms it.
+# passes. The match can start anywhere, also directly after a letter. The
+# prefix is an assumption until a real key confirms it.
 [[rules]]
 id = "turnstile-secret-key"
 description = "A Turnstile secret key"
-regex = '''\b0x4AAAAAAA[A-Za-z0-9_-]{25,}'''
+regex = '''0x4AAAAAAA[A-Za-z0-9_-]{25,}'''
