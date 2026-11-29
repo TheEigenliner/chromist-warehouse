@@ -16,6 +16,8 @@ Amended by the owner on 2026-11-29, after the review of the real-secret check: w
 
 Amended by the owner on 2026-11-30, after the review of the rules for coding agents: a fourth rule, for the Claude Code settings file (section 5).
 
+Amended by the owner on 2026-11-30, after the guard review: four fixes (sections 5 and 6) and two limits that remain (section 8).
+
 The slice has two parts, in this order. Part 1 is the guard work. Part 2 is the accounts. No key exists before part 1 passes its review.
 
 ## 1. Observable result
@@ -105,6 +107,11 @@ The secret scan gains rules for the two formats. A second hook scans every commi
 - **A fourth rule (owner, 2026-11-30).** The plan.md point below makes the Claude Code settings file a build guard, but none of the three rules named it. So the Guards section gains a fourth rule: never change the Claude Code settings file without the owner's approval.
 - **A deny rule for the agents' file tools (new in this spec).** A tracked Claude Code settings file denies the agents' file tools access to the secret files that `.gitignore` lists. Whether the rule also stops a shell command is checked in the ticket and recorded; the `CLAUDE.md` rule covers the rest. The file joins the public list of plan.md section 7.
 - **plan.md.** Section 9.3: the build guards become every file in `.githooks/` and the Claude Code settings file, and the M0 row of the checks table names both hooks. Section 7: the secret scanner paragraph names the tracked config and the `pre-push` hook. Section 11: the hosting candidates bullet links to its answer.
+- **What the guard review added (owner, 2026-11-30).** The review agent read the whole guard diff and gave it a pass, with six points that do not block. The owner chose a fix for four of them. The review proved the gaps of points 1 to 3 with strings and repositories that it built at runtime. Section 8 holds the other two points as limits.
+  1. **An escape in the config.** The text check of the config reads words, but TOML also reads an escape inside a quoted key. A key that spelled "allowlist" or "disabledRules" with such an escape passed the text check. It passed the canary scan too, because the three canary strings still matched. So the config check also refuses a config that holds an escape which can spell a character: `\u`, `\U` or `\x`. The rules of the config use none of them.
+  2. **The root files in a pushed commit.** The `pre-push` hook looked for a root config file or a root ignore file of gitleaks in the work tree only. So a commit that adds such a file could be pushed after the file left the work tree. The scans of the hooks are not affected, because the hooks block while the file is in the work tree. A later scan from a checkout would read the file. So the hook also blocks the push when a pushed commit holds either file at the repository root.
+  3. **A variable that the caller exports.** The real-secret check switches off the export of every variable. That does not undo an export that the calling shell already made. When the caller exported a variable with the name that the check uses for the value, the environment of gitleaks held the value. So the check removes its own variables before it reads the input.
+  4. **The boundary cases at commit time.** The commit cases on the read boundary and after the marker of a binary format ran with scan 2 on. So they proved scan 1 only while gitleaks skips those file names. They now run with scan 2 off, as the push case on the read boundary already does.
 
 ### Part 2. The accounts
 
@@ -145,9 +152,11 @@ A good test here runs the real hook through a real git command and checks only w
 | Commit: each bypass case of M0-1 check 5 | Blocked, as before |
 | Commit: the tracked config is missing, or holds an allowlist or a disabled rule | Blocked |
 | Commit: the tracked config fails the canary scan, because the default rules are off or a rule of the config is made narrower | Blocked |
+| Commit: the tracked config spells an allowlist or a disabled rule with an escape | Blocked |
 | Commit: a token on the read boundary of scan 1, in a file that `gitleaks git` skips by name | Blocked |
 | Commit: a token on the read boundary of scan 1, inside one very long line | Blocked |
 | Commit: a token after the marker of a binary format in the text of scan 1, in a file that `gitleaks git` skips by name | Blocked |
+| Commit: each case on the read boundary and after the marker, with scan 2 off | Blocked |
 | Push: a secret in a commit that was made with `--no-verify` | Blocked |
 | Push: a secret in a commit that was applied with `git am` | Blocked |
 | Push: a secret in a commit message only | Blocked |
@@ -160,6 +169,7 @@ A good test here runs the real hook through a real git command and checks only w
 | Push: a token on the read boundary of scan 1 | Blocked |
 | Push: a secret in the message of a tag only | Blocked |
 | Push: a root config file or a root ignore file of gitleaks is present | Blocked |
+| Push: a pushed commit holds a root config file or a root ignore file of gitleaks, and the work tree does not | Blocked |
 | Push: a tag that points to a file and not to a commit | Blocked |
 | Push: a secret that only a merge commit brings in, with `log.diffMerges=off` | Blocked |
 | Push: a secret in a commit message only, with `i18n.logOutputEncoding` set | Blocked |
@@ -181,6 +191,7 @@ A good test here runs the real hook through a real git command and checks only w
 | Check: the lead of newlines cannot be made | The error |
 | Check: the output, also with a trace of the shell and with a gitleaks that prints its input | Holds no part of the input |
 | Check: the environment of gitleaks, with the export of every variable on | Does not hold the input |
+| Check: the environment of gitleaks, when the caller exports the variable that holds the value | Does not hold the input |
 | Check: a function with the name `printf` | Does not get the input |
 | Check: the input of gitleaks | A pipe, and no file holds the input after the run |
 
@@ -218,6 +229,8 @@ A good test here runs the real hook through a real git command and checks only w
 
 - **Limits that remain.** `git push --no-verify` skips the `pre-push` hook. No hook runs for a merge made on GitHub. The scans still miss text that is not UTF-8, compressed or encoded content, a file that Git LFS stores, and a format with no rule. GitHub push protection is the next line; whether it covers a Neon URL is not verified.
 - **The `pre-push` hook trusts the remote-tracking refs (owner, 2026-11-29).** It does not scan a commit that such a ref reaches. Those refs are wrong after the URL of a remote changes to another repository, for example with `git remote set-url`. The hook then skips a commit that the old repository holds, also when the new repository does not hold it. The hook cannot see the remote with no network call, so the owner accepted this limit.
+- **A remote name that holds a slash (owner, 2026-11-30).** The `pre-push` hook asks git for the remote-tracking refs of a remote by its name, and git reads that name as a pattern. So the refs of a remote with a name such as `origin/x` count as refs of `origin`, and the hook skips a commit that only `origin/x` holds. `git remote add` refuses such a name, so the case needs a git config that someone edits by hand. The guard review found the case, and the owner accepted this limit.
+- **The default allowlist of gitleaks stays in force (owner, 2026-11-30).** The config extends the default rules of gitleaks, and that also brings in the default allowlist: file names, and patterns for values. gitleaks 8.30.1 holds the pattern `(?i)^true|false|null$`. It lets a finding pass when the secret holds "false", starts with "true" or ends with "null", in any letter case. This holds for both rules of the config and for the real-secret check. The guard review proved it: a Postgres URL with "false" in its password passed a commit. A random key rarely holds such a word, and the real-secret check shows the case for each real secret. A password that a person chooses can hold one. The same allowlist makes scan 2 skip a path that holds the name `gitleaks.toml`; scan 1 reads such a file. The owner accepted this limit.
 - **Scan 1 blocks more than a new secret.** It reads the lines that a commit removes. So both hooks block a commit that removes a secret, also when the remote holds that secret already. Scan 1 of the `pre-push` hook reads a merge commit against each parent. So a push of a merge with `main` scans the changes of `main` again.
 - **Rule 1 also blocks a local database URL** whose password has six or more characters. No allow path exists, so an example file uses a URL with no password. M1 meets this first.
 - **Rule 1 also blocks a URL template.** A probe on 2026-11-29 showed that a placeholder in the password position counts as a password: `{password}`, `{settings.password}` and `<password>` are all blocked. A shell variable such as `${PGPASSWORD}` passes. So application code holds the whole URL in one variable and does not build it from parts. M1 meets this first.
