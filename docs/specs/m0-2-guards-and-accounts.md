@@ -4,6 +4,8 @@ Slice: M0-2 ([M0 cut](../cuts/m0.md)).
 
 Approved by the owner on 2026-11-29, with the time box and the pass or fail criteria of section 6.
 
+Amended by the owner on 2026-11-29, after the review of the first guard ticket: the canary scan, the wider patterns of both rules and the read boundary of scan 1 (sections 5, 6 and 8).
+
 The slice has two parts, in this order. Part 1 is the guard work. Part 2 is the accounts. No key exists before part 1 passes its review.
 
 ## 1. Observable result
@@ -52,17 +54,20 @@ The secret scan gains rules for the two formats. A second hook scans every commi
 - **Order (owner, 2026-11-29).** The guard work comes first. The owner creates no account and no key until the review agent has passed the guard diff and the owner has read it.
 - **A tracked gitleaks config (owner, 2026-11-29).** It lives in `.githooks/`, beside the hooks. It extends the default rules of gitleaks and adds two rules. Every scan of both hooks receives it by an explicit option. A `.gitleaks.toml` or a `.gitleaksignore` file at the repository root stays banned.
 - **No allow path.** The config holds no allowlist and switches off no default rule. Both hooks block when the config is missing, or when it holds an allowlist or a disabled rule.
-- **Rule 1: a Postgres URL with a password.** The rule matches the schemes `postgres://` and `postgresql://`, also with a driver suffix such as `postgresql+psycopg://`, when a password of six or more characters follows the user name. A URL with no password passes. The third review agent of M0-1 verified the core pattern; the driver suffix is new here. This pattern came from a probe on 2026-11-29:
+- **A canary scan (owner, 2026-11-29).** The check above reads the config as text. The review of the first guard ticket showed that a config can pass it with the default rules off, or with a rule made narrower. So both hooks also prove the config before they scan. The check builds three strings at runtime: a token that a default rule covers, a Postgres URL with a password and a string with the shape of a Turnstile secret key. It scans each one with the tracked config, and the hook blocks unless gitleaks finds all three. The config check is one shared module, and both hooks call it, so it cannot differ between them. No tracked file holds a canary string.
+- **Rule 1: a Postgres URL with a password (widened by the owner, 2026-11-29).** The rule matches the schemes `postgres://` and `postgresql://` in any letter case, also with a driver suffix such as `postgresql+psycopg://` or `postgresql+psycopg_async://`, when a password of six or more characters follows the colon. The user name may be empty. The password may hold a quote, but it does not start with one, so a string that code joins around a variable passes. A URL with no password passes. The first pattern of this spec missed an underscore in the driver suffix, an upper-case scheme, an empty user name and a quote in the password. This pattern came from a probe on 2026-11-29:
 
   ```
-  postgres(?:ql)?(?:\+[a-z0-9]+)?://[^:/\s"'@]+:([^@\s"']{6,})@
+  (?i)postgres(?:ql)?(?:\+[a-z0-9_]+)?://[^:/\s"'@]*:([^@\s"'][^@\s]{5,})@
   ```
 
-- **Rule 2: a Turnstile secret key.** Cloudflare's pages do not state the format of a real key. Its published test keys show two lengths: 24 characters for a site key and 35 for a secret key. The rule matches the prefix `0x4AAAAAAA` followed by 25 or more key characters, so a 35-character secret key is blocked and a 24-character site key passes. The prefix is an assumption until the real-secret check below confirms it. This pattern came from the same probe:
+- **Rule 2: a Turnstile secret key (widened by the owner, 2026-11-29).** Cloudflare's pages do not state the format of a real key. Its published test keys show two lengths: 24 characters for a site key and 35 for a secret key. The rule matches the prefix `0x4AAAAAAA` followed by 25 or more key characters, so a 35-character secret key is blocked and a 24-character site key passes. The match can start anywhere: the first pattern of this spec needed a word boundary before the prefix, so it missed a key directly after a letter, a digit or an underscore. The prefix is an assumption until the real-secret check below confirms it. This pattern came from the same probe:
 
   ```
-  \b0x4AAAAAAA[A-Za-z0-9_-]{25,}
+  0x4AAAAAAA[A-Za-z0-9_-]{25,}
   ```
+
+- **Scan 1 and the read boundary (owner, 2026-11-29).** Scan 1 of each hook gives text to `gitleaks stdin`. A probe on 2026-11-29 (gitleaks 8.30.1) showed that gitleaks reads that text in pieces: it reads 100 KB, reads up to 25 KB more to find an empty line, and cuts there. With no empty line it cuts at about 125 KB, and it misses a token that sits on the cut. Scan 2 does not close this gap, because the default rules make `gitleaks git` skip some file names, such as `package-lock.json`. So scan 1 prepares its text first, so that no token of 8,000 characters or fewer sits on a cut, also inside one very long line. The preparation is one shared module, and scan 1 of both hooks uses it.
 
 - **A `pre-push` hook (owner, 2026-11-29).** A tracked hook in `.githooks/` scans the commits that a push would add to the remote. For a new branch these are the commits that no remote-tracking ref holds. It scans their messages too. It covers a commit made with `--no-verify`, by a rebase or by `git am`.
 - **Two scans in the `pre-push` hook.** A probe on 2026-11-29 showed three gaps in `gitleaks git`: it skips some file names, such as `package-lock.json`; it misses a secret that only a merge commit brings in; it does not read commit messages. So scan 1 writes the pushed commits as plain text, messages and patches together and each merge commit against each parent, and reads that text with `gitleaks stdin`. Scan 2 is `gitleaks git` over the same commits, as the second net that the `pre-commit` hook already keeps. The hook blocks the push when either scan finds a leak.
@@ -105,12 +110,16 @@ A good test here runs the real hook through a real git command and checks only w
 | Case | Expected result |
 |---|---|
 | Commit: a Postgres URL with a password, in each of the three scheme forms | Blocked |
+| Commit: a Postgres URL with a password, with an underscore in the driver suffix, with an upper-case scheme, with an empty user name, and with a quote in the password | Blocked |
 | Commit: a Postgres URL with no password | Passes |
-| Commit: a string with the shape of a Turnstile secret key | Blocked |
-| Commit: a string with the shape of a Turnstile site key | Passes |
+| Commit: a string with the shape of a Turnstile secret key, also directly after a word character | Blocked |
+| Commit: a string with the shape of a Turnstile site key, also directly after a word character | Passes |
 | Commit: a token that a default rule covers | Blocked |
 | Commit: each bypass case of M0-1 check 5 | Blocked, as before |
 | Commit: the tracked config is missing, or holds an allowlist or a disabled rule | Blocked |
+| Commit: the tracked config fails the canary scan, because the default rules are off or a rule of the config is made narrower | Blocked |
+| Commit: a token on the read boundary of scan 1, in a file that `gitleaks git` skips by name | Blocked |
+| Commit: a token on the read boundary of scan 1, inside one very long line | Blocked |
 | Push: a secret in a commit that was made with `--no-verify` | Blocked |
 | Push: a secret in a commit that was applied with `git am` | Blocked |
 | Push: a secret in a commit message only | Blocked |
@@ -119,7 +128,8 @@ A good test here runs the real hook through a real git command and checks only w
 | Push: a secret in a file that `gitleaks git` skips by name | Blocked |
 | Push: a new branch, with a secret in a commit that no remote holds | Blocked |
 | Push: a tag that points to a commit with a secret | Blocked |
-| Push: gitleaks is missing, or the tracked config is missing | Blocked |
+| Push: gitleaks is missing, or the tracked config is missing or fails the canary scan | Blocked |
+| Push: a token on the read boundary of scan 1 | Blocked |
 | Push: clean commits, on an existing branch and on a new branch | Passes |
 | Push: the deletion of a remote branch | Passes |
 | The repository: `gitleaks git` over the history and `gitleaks stdin` over every tracked file, each with the tracked config | No leak |
@@ -158,6 +168,8 @@ A good test here runs the real hook through a real git command and checks only w
 
 - **Limits that remain.** `git push --no-verify` skips the `pre-push` hook. No hook runs for a merge made on GitHub. The scans still miss text that is not UTF-8, compressed or encoded content, a file that Git LFS stores, and a format with no rule. GitHub push protection is the next line; whether it covers a Neon URL is not verified.
 - **Rule 1 also blocks a local database URL** whose password has six or more characters. No allow path exists, so an example file uses a URL with no password. M1 meets this first.
+- **Rule 1 also blocks a URL template.** A probe on 2026-11-29 showed that a placeholder in the password position counts as a password: `{password}`, `{settings.password}` and `<password>` are all blocked. A shell variable such as `${PGPASSWORD}` passes. So application code holds the whole URL in one variable and does not build it from parts. M1 meets this first.
+- **What the canary scan does not prove.** It proves three formats. A config change that weakens another default rule still passes both checks, so every change to the config needs the owner's review.
 - **When the `pre-push` hook blocks a push.** The secret is already in a local commit. Removing it rewrites the branch, and a force-push is not allowed. So the case comes to the owner as a decision brief, and the secret is revoked first.
 - **The M0-1 hook stays in force** on `main` until this slice merges. The new hooks run in the slice's own worktree from the first guard commit.
 - **A rule that fails a real secret** is fixed in this slice, on the same branch, and the test script gains the case.
