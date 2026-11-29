@@ -7,9 +7,15 @@
 # config, .githooks/gitleaks.toml:
 # - a Postgres URL with a password;
 # - a Turnstile secret key.
-# The tracked config may only add rules. The hook blocks the commit when the
-# config is missing, when it holds an allowlist or a disabled rule, or when it
-# does not hold the line that turns on the default rules.
+# The tracked config may only add rules. Before the hook scans, the shared
+# file .githooks/check-config.sh proves the config, and the hook blocks the
+# commit when the config fails:
+# - The config is missing, or it holds an allowlist or a disabled rule.
+# - The canary scan fails. gitleaks must find three canary strings with the
+#   config: the shape of a Claude API key, which a default rule covers, a
+#   Postgres URL with a password and the shape of a Turnstile secret key. So a
+#   config with the default rules off, or with one of these rules replaced or
+#   made narrower, blocks the commit.
 #
 # The hook catches an accident. Its known limits:
 # - It does not run for --no-verify, a changed core.hooksPath, a rebase, a
@@ -22,10 +28,9 @@
 # - The default rules of gitleaks carry their own allowlist. It makes scan 2
 #   skip some file names, such as package-lock.json, so only scan 1 reads
 #   those files.
-# - It reads the tracked config as plain text. It does not catch every config
-#   that weakens a rule: a rule that replaces a default rule under the same
-#   id, a rule that is made narrower, or the default rules line in the wrong
-#   place. A change to the config needs the owner's review.
+# - The canary scan proves three formats and no more. A config change that
+#   weakens another default rule still passes the config check. A change to
+#   the config needs the owner's review.
 # GitHub push protection is the second line.
 # The tests are in .githooks/test-hooks.sh.
 
@@ -50,30 +55,15 @@ for file in .gitleaks.toml .gitleaksignore; do
   fi
 done
 
-# The tracked config must exist, and it may only add rules. The check reads
-# the whole file, so the words are also not allowed in a comment.
-config="$root/.githooks/gitleaks.toml"
-if [ ! -f "$config" ]; then
-  echo "pre-commit: the scan config .githooks/gitleaks.toml is missing, so the commit is blocked." >&2
+# The config check is a shared file of this folder, check-config.sh. It
+# prints the reason when the config fails.
+config=.githooks/gitleaks.toml
+if [ ! -f .githooks/check-config.sh ]; then
+  echo "pre-commit: .githooks/check-config.sh is missing, so the commit is blocked." >&2
   exit 1
 fi
-
-LC_ALL=C grep -Eiq 'allowlist|disabledrules' "$config"
-case $? in
-  1) ;;
-  0)
-    echo "pre-commit: .githooks/gitleaks.toml holds an allowlist or a disabled rule, so the commit is blocked." >&2
-    exit 1
-    ;;
-  *)
-    echo "pre-commit: .githooks/gitleaks.toml cannot be read, so the commit is blocked." >&2
-    exit 1
-    ;;
-esac
-
-if ! LC_ALL=C grep -qx 'useDefault = true' "$config"; then
-  echo "pre-commit: .githooks/gitleaks.toml does not turn on the default rules, so the commit is blocked." >&2
-  echo "pre-commit: it needs the line 'useDefault = true'." >&2
+if ! sh .githooks/check-config.sh pre-commit "$config"; then
+  echo "pre-commit: the scan config did not pass its check, so the commit is blocked." >&2
   exit 1
 fi
 

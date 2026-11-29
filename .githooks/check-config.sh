@@ -1,0 +1,87 @@
+#!/bin/sh
+# Proves the scan config before a hook scans with it. A hook calls it from the
+# top folder of the repository:
+#   sh .githooks/check-config.sh <hook name> <config file>
+# It prints nothing and exits with 0 when the config passes. When the config
+# fails, it prints the reason and exits with 1, and the hook blocks.
+# Every hook of this folder calls this one file, so the check cannot differ
+# between two hooks.
+#
+# The text check. The config must exist, and it may only add rules. The check
+# reads the whole file, so the words of an allow path are also not allowed in
+# a comment.
+#
+# The canary scan. The text check cannot see whether a rule still works. So
+# gitleaks scans three canary strings with the config, each one on its own,
+# and it must find all three:
+# - a string with the shape of a Claude API key, which a default rule covers;
+# - a Postgres URL with a password;
+# - a string with the shape of a Turnstile secret key.
+# The canary scan fails a config that leaves the default rules off, and a
+# config that replaces one of the three rules or makes it narrower.
+#
+# Its limit: the canary scan proves three formats and no more. A change that
+# weakens another default rule still passes both checks. A change to the
+# config needs the owner's review.
+
+name=$1
+config=$2
+if [ -z "$name" ] || [ -z "$config" ]; then
+  echo "check-config: it needs a hook name and a config file." >&2
+  exit 1
+fi
+
+# No variable may give gitleaks another config.
+unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
+
+fail() {
+  echo "$name: the scan config $config $1." >&2
+  exit 1
+}
+
+if [ ! -f "$config" ]; then
+  fail "is missing"
+fi
+
+LC_ALL=C grep -Eiq 'allowlist|disabledrules' "$config"
+case $? in
+  1) ;;
+  0) fail "holds an allowlist or a disabled rule" ;;
+  *) fail "cannot be read" ;;
+esac
+
+# Each canary is built here from pieces. No tracked file holds a string in
+# token shape, because the scan has no allow path.
+# Each canary has the shape that is hardest for its rule, so a rule that is
+# made narrower misses it:
+# - the Postgres URL has an upper-case scheme, a driver suffix with an
+#   underscore, an empty user name and a password of six characters with a
+#   quote;
+# - the Turnstile string follows a word character directly, and it has the
+#   shortest length that the rule blocks.
+filler=aB3dE5gH7jK9mN1pQ2rS4tU6vW8xY0zC
+sep='://'
+claude_canary="sk-ant-api03-$(printf '%s%s%.29s' "$filler" "$filler" "$filler")AA"
+postgres_canary="POSTGRESQL+psycopg_async${sep}:a\"3dE5@db.example.invalid/shop"
+turnstile_canary="x_0x4AAAAAAA$(printf '%.23s' "$filler")_-"
+
+# gitleaks exits with this code for a leak. It exits with 1 for an error, so
+# the default code cannot tell a found canary from a config that gitleaks
+# refuses.
+leak=86
+
+# canary <what it is> <string>: fails the config unless gitleaks finds the
+# string. It prints nothing when gitleaks finds it.
+canary() {
+  printf '%s\n' "$2" |
+    gitleaks stdin --config "$config" --exit-code "$leak" --ignore-gitleaks-allow --redact --no-banner >/dev/null 2>&1
+  case $? in
+    "$leak") ;;
+    0) fail "does not find $1, so a rule is off or too narrow" ;;
+    *) fail "makes gitleaks fail" ;;
+  esac
+}
+
+canary "a Claude API key" "$claude_canary"
+canary "a Postgres URL with a password" "$postgres_canary"
+canary "a Turnstile secret key" "$turnstile_canary"

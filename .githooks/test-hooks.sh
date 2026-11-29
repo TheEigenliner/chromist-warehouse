@@ -49,7 +49,7 @@ empty_repo() {
   git -C "$repo" config user.name test
   git -C "$repo" config user.email test@example.invalid
   mkdir "$repo/.githooks" || exit 1
-  for file in pre-commit gitleaks.toml; do
+  for file in pre-commit gitleaks.toml check-config.sh; do
     cp "$hooks/$file" "$repo/.githooks/$file" || exit 1
   done
   git -C "$repo" config core.hooksPath .githooks
@@ -91,6 +91,45 @@ expect() {
   else
     report pass "$label" "$got"
   fi
+}
+
+# expect_config_block <label> [refused]: stages a clean change in $repo,
+# commits it and expects the config check to block the commit. A config that
+# is present must be one that gitleaks accepts, so only the check of the hook
+# can be the cause; "refused" marks the one case where gitleaks must refuse
+# it. The message must name the config and must not blame the staged changes.
+expect_config_block() {
+  label=$1
+  tracked="$repo/.githooks/gitleaks.toml"
+  if [ "$2" != refused ] && [ -e "$tracked" ] &&
+    ! printf 'clean\n' | gitleaks stdin --config "$tracked" --no-banner >/dev/null 2>&1; then
+    report fail "$label" "gitleaks refuses this config, so the case proves nothing"
+    return
+  fi
+  plant "$repo" hello.txt "hello"
+  if message=$( (cd "$repo" && git commit -q -m "test commit") 2>&1 </dev/null); then
+    report fail "$label" "expected blocked, got passes"
+  elif ! printf '%s\n' "$message" | grep -qF '.githooks/gitleaks.toml'; then
+    report fail "$label" "the message does not name the config"
+  elif printf '%s\n' "$message" | grep -qF 'hold a secret'; then
+    report fail "$label" "the message blames the staged changes"
+  elif ! (cd "$repo" && git commit -q --no-verify -m "control") >/dev/null 2>&1 </dev/null; then
+    report fail "$label" "the commit also fails without the hook"
+  else
+    report pass "$label" "blocked"
+  fi
+}
+
+# change_config <awk program>: rewrites the tracked config of $repo.
+change_config() {
+  awk "$1" "$hooks/gitleaks.toml" >"$repo/.githooks/gitleaks.toml" || exit 1
+}
+
+# add_rule_line <rule id> <line>: adds one line to a rule of the tracked
+# config of $repo, directly after the id of the rule.
+add_rule_line() {
+  awk -v id="id = \"$1\"" -v line="$2" '{ print } $0 == id { print line }' \
+    "$hooks/gitleaks.toml" >"$repo/.githooks/gitleaks.toml" || exit 1
 }
 
 # with_path <PATH> <command>: runs the command with another PATH.
@@ -300,44 +339,112 @@ expect blocked "a token in a linked worktree" "$linked/wt"
 
 # --- The tracked config.
 
+# Every case of this part stages a clean change, so only the config check
+# can block the commit.
+
 new_repo
 rm -f "$repo/.githooks/gitleaks.toml"
-plant "$repo" hello.txt "hello"
-expect blocked "the tracked config is missing" "$repo"
+expect_config_block "the tracked config is missing"
 
-# Each allowlist below is one that gitleaks accepts, so only the check of the
-# hook can block the commit.
 for table in '[allowlist]' '[[allowlists]]' '[[AllowLists]]' '[[rules.allowlists]]'; do
   new_repo
   printf '\n%s\npaths = [%s]\n' "$table" "'''.*'''" >>"$repo/.githooks/gitleaks.toml"
-  plant "$repo" hello.txt "hello"
-  expect blocked "the tracked config holds an allowlist, spelling $table" "$repo"
+  expect_config_block "the tracked config holds an allowlist, spelling $table"
 done
 
 new_repo
 printf '[extend]\nuseDefault = true\ndisabledRules = ["github-pat"]\n' >"$repo/.githooks/gitleaks.toml"
-plant "$repo" hello.txt "hello"
-expect blocked "the tracked config holds a disabled rule" "$repo"
+expect_config_block "the tracked config holds a disabled rule"
 
 new_repo
 printf '[extend]\nuseDefault = false\n' >"$repo/.githooks/gitleaks.toml"
+expect_config_block "the tracked config leaves the default rules off"
+
+# --- The canary scan. Each config below passes the text check, and gitleaks
+# accepts it. Only a scan of the three canary strings shows the fault.
+
+new_repo
+change_config '$0 != "[extend]"'
+expect_config_block "the [extend] line is removed and the default rules line stays"
+
+new_repo
+change_config '$0 == "useDefault = true" { next } { print } $0 == "id = \"postgres-url-password\"" { print "useDefault = true" }'
+expect_config_block "the default rules line sits under a rules table"
+
+for line in "path = '''env\$'''" 'keywords = ["neon"]' 'skipReport = true'; do
+  new_repo
+  add_rule_line postgres-url-password "$line"
+  expect_config_block "the Postgres rule is made narrower, with ${line%% *}"
+done
+
+new_repo
+change_config '/^regex = .*postgres/ { sub(/\(\?i\)/, "") } { print }'
+expect_config_block "the Postgres rule is made narrower, to a lower-case scheme"
+
+new_repo
+add_rule_line turnstile-secret-key 'keywords = ["turnstile"]'
+expect_config_block "the Turnstile rule is made narrower, with keywords"
+
+new_repo
+change_config '/^regex = .*0x4AAAAAAA/ { sub(/0x4/, "\\\\b0x4") } { print }'
+expect_config_block "the Turnstile rule is made narrower, to a word boundary"
+
+new_repo
+printf '\n[[rules]]\nid = "anthropic-api-key"\ndescription = "A narrow copy of a default rule"\nregex = %s\n' \
+  "'''sk-ant-api03-never'''" >>"$repo/.githooks/gitleaks.toml"
+expect_config_block "a rule replaces the default rule of the canary token, under the same id"
+
+new_repo
+printf '[[rules]\nid =\n' >"$repo/.githooks/gitleaks.toml"
+expect_config_block "the tracked config is one that gitleaks refuses" refused
+
+# The check itself, on the unchanged tracked config.
+new_repo
+if output=$(cd "$repo" && sh .githooks/check-config.sh pre-commit .githooks/gitleaks.toml 2>&1) &&
+  [ -z "$output" ]; then
+  report pass "the config check passes the tracked config and prints nothing" "silent"
+else
+  report fail "the config check passes the tracked config and prints nothing" "it failed or it printed text"
+fi
+
+new_repo
+rm -f "$repo/.githooks/check-config.sh"
 plant "$repo" hello.txt "hello"
-expect blocked "the tracked config leaves the default rules off" "$repo"
+expect blocked "the shared file check-config.sh is missing" "$repo"
 
 # --- Each scan alone. This gitleaks does nothing for one scan and is the real
 # gitleaks for the other, so the scan that is left must hold the tracked
 # config to block a Postgres URL.
+# A stdin scan of one line is a canary scan of the config check. It stays
+# real, so the config check cannot be the cause of a blocked commit. The clean
+# commit of each round proves that.
 
-real_gitleaks=$(command -v gitleaks)
+REAL_GITLEAKS=$(command -v gitleaks)
+export REAL_GITLEAKS
 one_scan_bin=$(mktemp -d "$work/bin.XXXXXX") || exit 1
-printf '#!/bin/sh\nif [ "$1" = "$SKIPPED_SCAN" ]; then\n  exit 0\nfi\nexec "%s" "$@"\n' \
-  "$real_gitleaks" >"$one_scan_bin/gitleaks"
+cat >"$one_scan_bin/gitleaks" <<'FAKE'
+#!/bin/sh
+if [ "$1" != "$SKIPPED_SCAN" ]; then
+  exec "$REAL_GITLEAKS" "$@"
+fi
+if [ "$1" != stdin ]; then
+  exit 0
+fi
+input=$(cat)
+if [ "$(($(printf '%s\n' "$input" | wc -l)))" -gt 1 ]; then
+  exit 0
+fi
+printf '%s\n' "$input" | "$REAL_GITLEAKS" "$@"
+FAKE
 chmod +x "$one_scan_bin/gitleaks"
 
 for scan in stdin git; do
+  export SKIPPED_SCAN=$scan
+  new_repo
+  plant "$repo" hello.txt "hello"
+  with_path "$one_scan_bin:$real_path" expect passes "a clean commit, with no '$scan' scan" "$repo"
   new_repo
   plant "$repo" settings.txt "DATABASE_URL=postgres${sep}${with_password}"
-  export SKIPPED_SCAN=$scan
   with_path "$one_scan_bin:$real_path" expect blocked "a Postgres URL with a password, with no '$scan' scan" "$repo"
   unset SKIPPED_SCAN
 done
@@ -374,12 +481,25 @@ plant "$repo" hello.txt "hello"
 with_path "$fake_bin:$real_path" expect blocked "mktemp fails" "$repo"
 
 # This mktemp makes the temporary file in a known folder and leaves a mark.
-# The fake gitleaks interrupts the hook while that file exists.
+# The fake gitleaks interrupts the hook while that file exists. It is the real
+# gitleaks for a stdin scan of one line, which is a canary scan of the config
+# check, so the hook reaches its own scans.
 temp_files=$(mktemp -d "$work/temp.XXXXXX") || exit 1
 real_mktemp=$(command -v mktemp)
 printf '#!/bin/sh\n: >"%s"\nexec "%s" "%s"\n' \
   "$work/mktemp-ran" "$real_mktemp" "$temp_files/staged.XXXXXX" >"$fake_bin/mktemp"
-printf '#!/bin/sh\nkill -TERM "$PPID"\nexit 0\n' >"$fake_bin/gitleaks"
+cat >"$fake_bin/gitleaks" <<'FAKE'
+#!/bin/sh
+if [ "$1" = stdin ]; then
+  input=$(cat)
+  if [ "$(($(printf '%s\n' "$input" | wc -l)))" -le 1 ]; then
+    printf '%s\n' "$input" | "$REAL_GITLEAKS" "$@"
+    exit
+  fi
+fi
+kill -TERM "$PPID"
+exit 0
+FAKE
 chmod +x "$fake_bin/gitleaks"
 
 new_repo

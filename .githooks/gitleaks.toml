@@ -2,8 +2,9 @@
 # this folder receives this file by an explicit option.
 #
 # This file only adds rules. The hooks refuse it when it names an allow path
-# or a disabled rule, also in a comment, or when the line that turns on the
-# default rules is not present exactly as written below.
+# or a disabled rule, also in a comment. Before every scan they also prove it
+# with a canary scan (check-config.sh): gitleaks must find a Claude API key,
+# which a default rule covers, and one string for each rule below.
 
 title = "Chromist Warehouse secret scan"
 
