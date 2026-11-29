@@ -10,6 +10,8 @@ Amended by the owner on 2026-11-29, after the review of the canary scan and the 
 
 Amended by the owner on 2026-11-29, after the review of the `pre-push` hook: what the hook does beyond its first description (sections 5 and 6).
 
+Amended by the owner on 2026-11-29, after the same review: the limit of the remote-tracking refs and two effects of scan 1 (section 8).
+
 The slice has two parts, in this order. Part 1 is the guard work. Part 2 is the accounts. No key exists before part 1 passes its review.
 
 ## 1. Observable result
@@ -189,6 +191,8 @@ A good test here runs the real hook through a real git command and checks only w
 ## 8. Further notes
 
 - **Limits that remain.** `git push --no-verify` skips the `pre-push` hook. No hook runs for a merge made on GitHub. The scans still miss text that is not UTF-8, compressed or encoded content, a file that Git LFS stores, and a format with no rule. GitHub push protection is the next line; whether it covers a Neon URL is not verified.
+- **The `pre-push` hook trusts the remote-tracking refs (owner, 2026-11-29).** It does not scan a commit that such a ref reaches. Those refs are wrong after the URL of a remote changes to another repository, for example with `git remote set-url`. The hook then skips a commit that the old repository holds, also when the new repository does not hold it. The hook cannot see the remote with no network call, so the owner accepted this limit.
+- **Scan 1 blocks more than a new secret.** It reads the lines that a commit removes. So both hooks block a commit that removes a secret, also when the remote holds that secret already. Scan 1 of the `pre-push` hook reads a merge commit against each parent. So a push of a merge with `main` scans the changes of `main` again.
 - **Rule 1 also blocks a local database URL** whose password has six or more characters. No allow path exists, so an example file uses a URL with no password. M1 meets this first.
 - **Rule 1 also blocks a URL template.** A probe on 2026-11-29 showed that a placeholder in the password position counts as a password: `{password}`, `{settings.password}` and `<password>` are all blocked. A shell variable such as `${PGPASSWORD}` passes. So application code holds the whole URL in one variable and does not build it from parts. M1 meets this first.
 - **What the canary scan does not prove.** It proves three strings, one for each format. A rule that is made narrower can still find its canary, and a config change that weakens another default rule still passes both checks. So every change to the config needs the owner's review.
