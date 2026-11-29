@@ -1,6 +1,7 @@
 #!/bin/sh
-# Tests the hooks of this folder through real git commands. Run it from any
-# folder of the repository:
+# Tests the hooks of this folder through real git commands, and the
+# real-secret check, check-secret.sh, with strings that are built here. Run it
+# from any folder of the repository:
 #   .githooks/test-hooks.sh
 # It needs git, gitleaks and the default shell tools of macOS. It prints one
 # line per case and exits with 1 when any case fails.
@@ -50,7 +51,7 @@ empty_repo() {
   git -C "$repo" config user.name test
   git -C "$repo" config user.email test@example.invalid
   mkdir "$repo/.githooks" || exit 1
-  for file in pre-commit pre-push gitleaks.toml check-config.sh scan-text.sh; do
+  for file in pre-commit pre-push gitleaks.toml check-config.sh scan-text.sh check-secret.sh; do
     cp "$hooks/$file" "$repo/.githooks/$file" || exit 1
   done
   git -C "$repo" config core.hooksPath .githooks
@@ -1136,6 +1137,333 @@ fi
 
 push_boundary_case "push: a token on the read boundary of scan 1, in package-lock.json" \
   package-lock.json 125000 20
+
+# --- The real-secret check. Each case pipes a string that is built here into
+# check-secret.sh of a throwaway repository. No case uses a real secret.
+
+# run_check <folder> <input> [command words]: pipes the input into the check,
+# started from the folder. With no command words it starts the check of $repo
+# by its full path. Sets $input, $check_out, $check_err and $check_status.
+run_check() {
+  where=$1
+  input=$2
+  shift 2
+  if [ $# -eq 0 ]; then
+    set -- sh "$repo/.githooks/check-secret.sh"
+  fi
+  check_out=$(cd "$where" && printf '%s' "$input" | "$@" 2>"$work/check-err")
+  check_status=$?
+  check_err=$(cat "$work/check-err")
+}
+
+# expect_check <blocked|not blocked|error> <label> <input> [folder]
+# [command words]: runs the check and compares the result. A result is one
+# line on standard output, with its own exit status and no other text. An
+# error is a short message on standard error, with no result. No note of a
+# failed case prints the output of the check, because it can hold the input.
+expect_check() {
+  want=$1
+  label=$2
+  input=$3
+  where=${4:-$repo}
+  if [ $# -gt 4 ]; then
+    shift 4
+  else
+    set --
+  fi
+  run_check "$where" "$input" "$@"
+  case $want in
+    blocked) want_status=0 ;;
+    "not blocked") want_status=1 ;;
+    *) want_status=2 ;;
+  esac
+  if [ "$check_status" -ne "$want_status" ]; then
+    report fail "$label" "expected the exit status $want_status, got $check_status"
+  elif [ "$want" = error ] && [ -n "$check_out" ]; then
+    report fail "$label" "an error run prints a result"
+  elif [ "$want" = error ] && [ -z "$check_err" ]; then
+    report fail "$label" "an error run gives no message"
+  elif [ "$want" = error ] && [ "$(($(printf '%s\n' "$check_err" | wc -l)))" -gt 2 ]; then
+    report fail "$label" "the error message is longer than two lines"
+  elif [ "$want" != error ] && [ "$check_out" != "$want" ]; then
+    report fail "$label" "the output is not '$want'"
+  elif [ "$want" != error ] && [ -n "$check_err" ]; then
+    report fail "$label" "the check prints more than its result"
+  else
+    report pass "$label" "$want"
+  fi
+}
+
+# holds_part <text> <input>: true when the text holds six characters in a row
+# of the input, from any place of the input.
+holds_part() {
+  TEXT=$1 INPUT=$2 awk 'BEGIN {
+    text = ENVIRON["TEXT"]
+    input = ENVIRON["INPUT"]
+    for (i = 1; i + 5 <= length(input); i++) {
+      if (index(text, substr(input, i, 6))) {
+        exit 0
+      }
+    }
+    exit 1
+  }'
+}
+
+# expect_no_part <label>: the output of the last run of the check, on both
+# streams, must hold no part of its input.
+expect_no_part() {
+  if holds_part "$check_out
+$check_err" "$input"; then
+    report fail "$1" "the output holds a part of the input"
+  else
+    report pass "$1" "no part"
+  fi
+}
+
+claude_key="sk-ant-api03-$(rand 93)AA"
+postgres_url="postgres${sep}${with_password}"
+
+# The four real secrets of the spec, each as a shape, and the empty input.
+new_repo
+expect_check blocked "check: a Postgres URL with a password" "$postgres_url"
+expect_check blocked "check: the shape of a Turnstile secret key" "$turnstile_secret"
+expect_check blocked "check: the shape of a Claude API key, which a default rule covers" "$claude_key"
+expect_check blocked "check: a token that another default rule covers" "$token"
+expect_check "not blocked" "check: the shape of a Turnstile site key" "$turnstile_site"
+expect_check "not blocked" "check: a Postgres URL with no password" "postgres${sep}${no_password}"
+expect_check error "check: an empty input" ""
+expect_check error "check: an input of spaces and newlines only" "
+
+  "
+expect_check blocked "check: a token with a newline after it" "$token
+"
+
+# A token with a NUL byte after each character is not text that the hooks
+# find. A shell drops a NUL byte from a value, so the check must not join the
+# characters again and report "blocked". A variable cannot hold this input,
+# so the case starts the check itself.
+check_out=$(cd "$repo" && printf '%s' "$token" | fold -w 1 | tr '\n' '\0' |
+  sh .githooks/check-secret.sh 2>/dev/null)
+check_status=$?
+if [ "$check_status" -ne 1 ] || [ "$check_out" != "not blocked" ]; then
+  report fail "check: a token with a NUL byte after each character" "expected 'not blocked' and the exit status 1"
+else
+  report pass "check: a token with a NUL byte after each character" "not blocked"
+fi
+
+# The scan of the check is as strict as scan 1 of the hooks: no comment,
+# variable or marker of a binary format hides the input from it.
+expect_check blocked "check: a token behind an allow comment" "$token # gitleaks:allow"
+export GITLEAKS_CONFIG="$work/allow-all.toml"
+expect_check blocked "check: a token with the GITLEAKS_CONFIG variable set" "$token"
+unset GITLEAKS_CONFIG
+export GITLEAKS_CONFIG_TOML="$allow_all"
+expect_check blocked "check: a token with the GITLEAKS_CONFIG_TOML variable set" "$token"
+unset GITLEAKS_CONFIG_TOML
+expect_check blocked "check: a Postgres URL directly after the marker of a binary format" "MZ$postgres_url"
+expect_check blocked "check: a token on the line after the marker of a binary format" "MZ
+$token"
+
+# The check works from any folder.
+mkdir "$repo/sub"
+expect_check blocked "check: from a subfolder, by a relative path" "$token" "$repo/sub" \
+  sh ../.githooks/check-secret.sh
+expect_check blocked "check: from the top folder, as a command of its own" "$token" "$repo" \
+  .githooks/check-secret.sh
+expect_check blocked "check: from a folder outside the repository" "$token" "$work"
+
+# The check never reports on a run that did not scan. Each input is a token,
+# so a result of "not blocked" would be wrong, and "blocked" would be a guess.
+if PATH=$bare_path /bin/sh -c '! command -v gitleaks' >/dev/null 2>&1; then
+  with_path "$bare_path" expect_check error "check: gitleaks is missing from PATH" "$token"
+else
+  report fail "check: gitleaks is missing from PATH" "every PATH holds gitleaks"
+fi
+
+new_repo
+rm -f "$repo/.githooks/gitleaks.toml"
+expect_check error "check: the tracked config is missing" "$token"
+
+new_repo
+printf '\n[allowlist]\npaths = [%s]\n' "'''.*'''" >>"$repo/.githooks/gitleaks.toml"
+expect_check error "check: the tracked config holds an allowlist" "$token"
+
+new_repo
+change_config '$0 != "[extend]"'
+expect_check error "check: the tracked config fails the canary scan" "$token"
+
+new_repo
+printf '[[rules]\nid =\n' >"$repo/.githooks/gitleaks.toml"
+expect_check error "check: the tracked config is one that gitleaks refuses" "$token"
+
+new_repo
+rm -f "$repo/.githooks/check-config.sh"
+expect_check error "check: the shared file check-config.sh is missing" "$token"
+
+new_repo
+printf '%s\n' "$allow_all" >"$repo/.gitleaks.toml"
+expect_check error "check: a root config file is present" "$token"
+
+new_repo
+echo x >"$repo/.gitleaksignore"
+expect_check error "check: a root ignore file is present" "$token"
+
+# This dd prints nothing, so the lead of newlines is empty. A scan with no
+# lead would still find this token, so only the length check gives the error.
+dd_bin=$(mktemp -d "$work/bin.XXXXXX") || exit 1
+printf '#!/bin/sh\nexit 0\n' >"$dd_bin/dd"
+chmod +x "$dd_bin/dd"
+new_repo
+with_path "$dd_bin:$real_path" expect_check error "check: the lead of newlines cannot be made" "$token"
+
+# This gitleaks is the real one for every scan but the scan of the input of
+# the case, so the config check passes. For that scan it prints its input to
+# both streams and exits with the status of the case. It also leaves a mark
+# when its input is not a pipe, and when its environment holds the input.
+loud_bin=$(mktemp -d "$work/bin.XXXXXX") || exit 1
+loud_marks=$(mktemp -d "$work/marks.XXXXXX") || exit 1
+export LOUD_MARKS="$loud_marks"
+cat >"$loud_bin/gitleaks" <<'FAKE'
+#!/bin/sh
+from_pipe=no
+if [ -p /dev/stdin ]; then
+  from_pipe=yes
+fi
+input=$(cat)
+case $input in
+  *"$LOUD_INPUT"*)
+    if [ "$from_pipe" = no ]; then
+      : >"$LOUD_MARKS/not-a-pipe"
+    fi
+    if env | grep -v '^LOUD_INPUT=' | grep -qF -- "$LOUD_INPUT"; then
+      : >"$LOUD_MARKS/environment"
+    fi
+    printf '%s\n' "$input"
+    printf '%s\n' "$input" >&2
+    exit "$LOUD_STATUS"
+    ;;
+esac
+printf '%s\n' "$input" | "$REAL_GITLEAKS" "$@"
+FAKE
+chmod +x "$loud_bin/gitleaks"
+
+new_repo
+export LOUD_INPUT="$claude_key"
+export LOUD_STATUS=1
+with_path "$loud_bin:$real_path" expect_check error "check: gitleaks fails at the scan of the input" "$claude_key"
+expect_no_part "check: no part of the input is in the output, when gitleaks fails"
+
+for status in 86 0; do
+  export LOUD_STATUS=$status
+  with_path "$loud_bin:$real_path" run_check "$repo" "$claude_key"
+  expect_no_part "check: no part of the input is in the output, with a gitleaks that prints it and exits with $status"
+done
+
+# With "sh -a" the shell exports each variable that it sets, so gitleaks
+# would get the value in its environment.
+export LOUD_STATUS=86
+with_path "$loud_bin:$real_path" run_check "$repo" "$claude_key" sh -a "$repo/.githooks/check-secret.sh"
+if [ "$check_out" != blocked ]; then
+  report fail "check: the environment of gitleaks does not hold the input, with 'sh -a'" "the output is not 'blocked'"
+elif [ -e "$loud_marks/environment" ]; then
+  report fail "check: the environment of gitleaks does not hold the input, with 'sh -a'" "it holds the input"
+else
+  report pass "check: the environment of gitleaks does not hold the input, with 'sh -a'" "not held"
+fi
+
+# A shell can keep a here-document in a file, which it removes at once. So
+# the value must reach gitleaks through a pipe, in each run above.
+if [ -e "$loud_marks/not-a-pipe" ]; then
+  report fail "check: gitleaks reads the input from a pipe" "its input is not a pipe"
+else
+  report pass "check: gitleaks reads the input from a pipe" "a pipe"
+fi
+unset LOUD_INPUT LOUD_STATUS LOUD_MARKS
+
+# The environment of bash can carry a function with the name printf to the
+# check. This one leaves a mark when it gets the input. The check must use
+# the printf of the shell itself, which starts no program.
+if ! command -v bash >/dev/null 2>&1; then
+  report fail "check: a function with the name printf does not get the input" "bash is not installed"
+else
+  export PRINTF_INPUT="$claude_key"
+  export PRINTF_MARK="$work/printf-function-ran"
+  run_check "$repo" "$claude_key" bash -c '
+    printf() {
+      case "$*" in
+        *"$PRINTF_INPUT"*) : >"$PRINTF_MARK" ;;
+      esac
+      command printf "$@"
+    }
+    export -f printf
+    exec sh "$0"' "$repo/.githooks/check-secret.sh"
+  if [ "$check_out" != blocked ]; then
+    report fail "check: a function with the name printf does not get the input" "the output is not 'blocked'"
+  elif [ -e "$PRINTF_MARK" ]; then
+    report fail "check: a function with the name printf does not get the input" "the function gets it"
+  else
+    report pass "check: a function with the name printf does not get the input" "not used"
+  fi
+  unset PRINTF_INPUT PRINTF_MARK
+fi
+
+for secret in "$postgres_url" "$turnstile_secret" "$claude_key" "$turnstile_site"; do
+  run_check "$repo" "$secret"
+  expect_no_part "check: no part of the input is in the output, input of ${#secret} characters"
+done
+
+# A trace of the shell prints each value that the shell handles.
+run_check "$repo" "$claude_key" sh -x "$repo/.githooks/check-secret.sh"
+if [ "$check_out" != blocked ]; then
+  report fail "check: no part of the input is in the trace of 'sh -x'" "the output is not 'blocked'"
+else
+  expect_no_part "check: no part of the input is in the trace of 'sh -x'"
+fi
+
+# With a terminal as its input the check stops, so nobody types the value on
+# the screen. The script tool of macOS gives the check a terminal and types
+# the token there. The pause keeps the terminal open, so a check with no stop
+# reads the token and prints a result. The terminal shows what is typed, so
+# this case does not look for the token in the output.
+if ! script -q /dev/null true </dev/null >/dev/null 2>&1; then
+  report fail "check: a terminal as the input" "the script tool gives no terminal"
+else
+  tty_out=$(cd "$repo" && {
+    printf '%s\n' "$token"
+    sleep 2
+  } | script -q /dev/null sh .githooks/check-secret.sh 2>&1)
+  tty_status=$?
+  if [ "$tty_status" -ne 2 ]; then
+    report fail "check: a terminal as the input" "expected the exit status 2, got $tty_status"
+  elif printf '%s\n' "$tty_out" | grep -q 'blocked'; then
+    report fail "check: a terminal as the input" "an error run prints a result"
+  else
+    report pass "check: a terminal as the input" "error"
+  fi
+fi
+
+# No file holds the value. This mktemp leaves a mark and fails, and the
+# temporary folder of the run starts empty. After the run, no file of the
+# repository or of that folder holds the input. This case cannot see a file
+# that the shell removes during the run. The pipe case above covers the
+# here-document.
+mark_bin=$(mktemp -d "$work/bin.XXXXXX") || exit 1
+printf '#!/bin/sh\n: >"%s"\nexit 1\n' "$work/check-mktemp-ran" >"$mark_bin/mktemp"
+chmod +x "$mark_bin/mktemp"
+check_tmp=$(mktemp -d "$work/temp.XXXXXX") || exit 1
+with_path "$mark_bin:$real_path" run_check "$repo" "$claude_key" \
+  env TMPDIR="$check_tmp" sh "$repo/.githooks/check-secret.sh"
+if [ "$check_out" != blocked ]; then
+  report fail "check: the check leaves no file with the input" "the output is not 'blocked'"
+elif [ -e "$work/check-mktemp-ran" ]; then
+  report fail "check: the check leaves no file with the input" "it starts mktemp"
+elif [ -n "$(ls -A "$check_tmp")" ]; then
+  report fail "check: the check leaves no file with the input" "a file stays in the temporary folder"
+elif grep -rqF -- "$claude_key" "$repo" "$check_tmp"; then
+  report fail "check: the check leaves no file with the input" "a file holds the input"
+else
+  report pass "check: the check leaves no file with the input" "none"
+fi
 
 # --- The repository itself.
 
