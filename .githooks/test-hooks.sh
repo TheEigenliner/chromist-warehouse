@@ -1442,6 +1442,40 @@ else
   fi
 fi
 
+# With standard input closed, the shell gives descriptor 0 to the pipe of a
+# command substitution. A command that reads the input there waits on a pipe
+# that only it can write to, with no end. So the check must stop before it
+# reads. The watcher ends a check that still runs after 10 seconds.
+rm -f "$work/closed-hung"
+(cd "$repo" && exec sh .githooks/check-secret.sh <&- >"$work/closed-out" 2>"$work/closed-err") &
+check_pid=$!
+(
+  waited=0
+  while kill -0 "$check_pid" 2>/dev/null && [ "$waited" -lt 10 ]; do
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if kill -0 "$check_pid" 2>/dev/null; then
+    : >"$work/closed-hung"
+    pkill -KILL -P "$check_pid"
+    kill -KILL "$check_pid"
+  fi
+) 2>/dev/null &
+wait "$check_pid" 2>/dev/null
+closed_status=$?
+wait
+if [ -e "$work/closed-hung" ]; then
+  report fail "check: standard input is closed" "the check does not end"
+elif [ "$closed_status" -ne 2 ]; then
+  report fail "check: standard input is closed" "expected the exit status 2, got $closed_status"
+elif [ -s "$work/closed-out" ]; then
+  report fail "check: standard input is closed" "an error run prints a result"
+elif [ ! -s "$work/closed-err" ]; then
+  report fail "check: standard input is closed" "an error run gives no message"
+else
+  report pass "check: standard input is closed" "error"
+fi
+
 # No file holds the value. This mktemp leaves a mark and fails, and the
 # temporary folder of the run starts empty. After the run, no file of the
 # repository or of that folder holds the input. This case cannot see a file

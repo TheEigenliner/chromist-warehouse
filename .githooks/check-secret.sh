@@ -18,10 +18,11 @@
 #   blocked      the scan finds the secret. The exit status is 0.
 #   not blocked  the scan finds nothing. The exit status is 1.
 # An error prints a short message on standard error, and the exit status is
-# 2. An error means that no scan gave a result: the input is empty, gitleaks
-# is missing or fails, a root file of gitleaks is present, or the tracked
-# config fails the shared check of .githooks/check-config.sh. So the check
-# never reports on a config that the hooks would refuse.
+# 2. An error means that no scan gave a result: the input is empty, closed
+# or a terminal, gitleaks is missing or fails, a root file of gitleaks is
+# present, or the tracked config fails the shared check of
+# .githooks/check-config.sh. So the check never reports on a config that the
+# hooks would refuse.
 #
 # The scan. The whole input is one secret. gitleaks reads it with the tracked
 # config, .githooks/gitleaks.toml, and with --ignore-gitleaks-allow, as the
@@ -63,6 +64,13 @@ fail() {
   exit 2
 }
 trap 'exit 2' HUP INT TERM
+
+# With standard input closed, the shell gives descriptor 0 to the pipe of a
+# command substitution. The command that reads the input would then wait on
+# that pipe with no end. A copy of descriptor 0 fails when it is closed.
+if ! (: 3<&0) 2>/dev/null; then
+  fail "standard input is closed, so no scan ran."
+fi
 
 # The value is an argument of printf. A printf that is a program of its own
 # would show it in the process list, and so would a function with that name
