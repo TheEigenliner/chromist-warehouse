@@ -1,0 +1,167 @@
+# M0-2. Guards, accounts and the limited workspace
+
+Slice: M0-2 ([M0 cut](../cuts/m0.md)).
+
+Approved by the owner on 2026-11-29, with the time box and the pass or fail criteria of section 6.
+
+The slice has two parts, in this order. Part 1 is the guard work. Part 2 is the accounts. No key exists before part 1 passes its review.
+
+## 1. Observable result
+
+First, before any key exists: the secret scan blocks a planted Postgres URL with a password and a planted Turnstile secret key, and a `pre-push` hook blocks a planted secret in a commit and in a commit message. Then a table shows each provider, whether it asked for a card and its free limits, each copied from the provider's own pages. The only API key lives in the limited workspace.
+
+## 2. Problem statement
+
+The spikes of M0 need real secrets: a Claude API key, a Neon database URL and, later, a Turnstile secret key. The repository is public, and its history is permanent. The hook of M0-1 has three gaps that these secrets would meet:
+
+- gitleaks has no rule for a Postgres URL with a password or for a Turnstile secret key.
+- The hook does not run for a commit that skips hooks, a rebase or `git am`.
+- The hook does not read commit messages.
+
+A reviewer cannot yet see whether the stack runs free with no card ([plan.md](../../plan.md) section 10, question 5). A mistake with the API key can also spend real money, because no spend limit exists yet.
+
+## 3. Solution
+
+The secret scan gains rules for the two formats. A second hook scans every commit and every commit message at push time. Only then does the owner create the accounts and the key. The key is created inside a workspace with a low spend limit, and it never enters the repository. A public table records, for each provider, the card request and the free limits.
+
+## 4. User stories
+
+1. As the owner, I want a commit that holds a Postgres URL with a password blocked, so that the Neon database URL never reaches the public history.
+2. As the owner, I want a commit that holds a Turnstile secret key blocked, so that the edge guard's secret never reaches the public history.
+3. As the owner, I want a Turnstile site key to pass the scan, so that the public key can sit in a page.
+4. As the owner, I want the default rules of gitleaks kept, so that the new rules add cover and remove none.
+5. As the owner, I want a push blocked when any of its commits holds a secret, so that a commit that skipped the first hook is still caught.
+6. As the owner, I want a push blocked when a commit message holds a secret, so that a pasted key in a message is caught.
+7. As the owner, I want a push blocked when a merge commit brings in a secret, so that a merge is no way around the scan.
+8. As the owner, I want both hooks to block when gitleaks or the config is missing, so that a broken setup never passes silently.
+9. As the owner, I want no allow path in the config, so that no entry can switch a rule off without my approval.
+10. As the owner, I want to check the rules against my real secrets without showing them to anyone, so that I know the rules match the real formats.
+11. As the owner, I want every agent session to know that it must not read a secret file, so that no key enters a conversation.
+12. As the owner, I want the API key inside a workspace with a US$5 monthly limit and auto-reload off, so that a mistake cannot spend more.
+13. As the owner, I want exactly one API key to exist, so that I know which key to revoke.
+14. As the owner, I want every card request recorded, so that a provider that asks for a card fails before any work depends on it.
+15. As the owner, I want each free limit copied from the provider's own page, so that the spikes measure against true limits.
+16. As a reviewer, I want to see which providers the project uses and that none needed a card, so that I can judge the zero-spend claim.
+17. As a reviewer, I want to see how the repository guards its history, so that I can judge the owner's care with secrets.
+18. As a reviewer, I want the cut file to show which slices are done, so that I know how far M0 is.
+
+## 5. Implementation decisions
+
+### Part 1. The guard work
+
+- **Order (owner, 2026-11-29).** The guard work comes first. The owner creates no account and no key until the review agent has passed the guard diff and the owner has read it.
+- **A tracked gitleaks config (owner, 2026-11-29).** It lives in `.githooks/`, beside the hooks. It extends the default rules of gitleaks and adds two rules. Every scan of both hooks receives it by an explicit option. A `.gitleaks.toml` or a `.gitleaksignore` file at the repository root stays banned.
+- **No allow path.** The config holds no allowlist and switches off no default rule. Both hooks block when the config is missing, or when it holds an allowlist or a disabled rule.
+- **Rule 1: a Postgres URL with a password.** The rule matches the schemes `postgres://` and `postgresql://`, also with a driver suffix such as `postgresql+psycopg://`, when a password of six or more characters follows the user name. A URL with no password passes. The third review agent of M0-1 verified the core pattern; the driver suffix is new here. This pattern came from a probe on 2026-11-29:
+
+  ```
+  postgres(?:ql)?(?:\+[a-z0-9]+)?://[^:/\s"'@]+:([^@\s"']{6,})@
+  ```
+
+- **Rule 2: a Turnstile secret key.** Cloudflare's pages do not state the format of a real key. Its published test keys show two lengths: 24 characters for a site key and 35 for a secret key. The rule matches the prefix `0x4AAAAAAA` followed by 25 or more key characters, so a 35-character secret key is blocked and a 24-character site key passes. The prefix is an assumption until the real-secret check below confirms it. This pattern came from the same probe:
+
+  ```
+  \b0x4AAAAAAA[A-Za-z0-9_-]{25,}
+  ```
+
+- **A `pre-push` hook (owner, 2026-11-29).** A tracked hook in `.githooks/` scans the commits that a push would add to the remote. For a new branch these are the commits that no remote-tracking ref holds. It scans their messages too. It covers a commit made with `--no-verify`, by a rebase or by `git am`.
+- **Two scans in the `pre-push` hook.** A probe on 2026-11-29 showed three gaps in `gitleaks git`: it skips some file names, such as `package-lock.json`; it misses a secret that only a merge commit brings in; it does not read commit messages. So scan 1 writes the pushed commits as plain text, messages and patches together and each merge commit against each parent, and reads that text with `gitleaks stdin`. Scan 2 is `gitleaks git` over the same commits, as the second net that the `pre-commit` hook already keeps. The hook blocks the push when either scan finds a leak.
+- **The `pre-push` hook fails closed.** It blocks the push when gitleaks is missing, when the config fails the check above, or when git cannot list the commits. It ignores `gitleaks:allow` comments and the `GITLEAKS_CONFIG` variables. A push that only deletes a ref passes.
+- **The `pre-commit` hook.** Both of its scans receive the tracked config. Its comment lists the new cover and the limits that remain.
+- **Tests are tracked.** One script runs every case of section 6 through real git commands and prints pass or fail for each case. It builds every token-shaped string at runtime, so no such string enters a tracked file. It is a build guard.
+- **The real-secret check (new in this spec).** A small tracked script reads one secret from standard input, runs the scan with the tracked config and prints only "blocked" or "not blocked". The owner runs it in the owner's own terminal, once for each real secret, and reports the result. No agent runs it on a real secret.
+- **Rules for coding agents.** The Guards section of `CLAUDE.md` gains three rules: never push with `--no-verify`; never change a file in `.githooks/` without the owner's approval; never read, print or copy a secret file or a secret value.
+- **A deny rule for the agents' file tools (new in this spec).** A tracked Claude Code settings file denies the agents' file tools access to the secret files that `.gitignore` lists. Whether the rule also stops a shell command is checked in the ticket and recorded; the `CLAUDE.md` rule covers the rest. The file joins the public list of plan.md section 7.
+- **plan.md.** Section 9.3: the build guards become every file in `.githooks/` and the Claude Code settings file, and the M0 row of the checks table names both hooks. Section 7: the secret scanner paragraph names the tracked config and the `pre-push` hook. Section 11: the hosting candidates bullet links to its answer.
+
+### Part 2. The accounts
+
+- **Hosting candidates (owner, 2026-11-29).** The spikes test two paths: the section 10 stack and an all-Cloudflare Python Worker. The accounts are Cloudflare, Neon and Render. See [Hosting candidates](../opening-decisions/hosting-candidates.md).
+- **The limited workspace (owner, 2026-11-29).** The owner claims the monthly API credit on claude.ai, then creates a separate Console workspace with a spend limit of US$5 a month and auto-reload off. It is a working limit; the cost model is an M3 opening decision ([Cost model and spend limits](../opening-decisions/cost-model-and-spend-limits.md)).
+- **One key.** The owner creates one API key, inside the limited workspace. No other workspace holds a key.
+- **Where keys live in M0 (owner, 2026-11-29).** A local file that git ignores (`.dev.vars` for a Worker, `.env` for Python) and the host's own secret store. Never a tracked file, a chat message or a ticket. The owner pastes each key; no agent sees or types one. The full rule is an M1 opening decision.
+- **No key enters the repository folder in this slice.** No spike runs yet, so the owner keeps the new key in a password manager. The first slice that calls the API places it in the local file.
+- **The provider accounts.** The owner creates the Cloudflare, Neon and Render accounts, and notes any card request at signup and at the first free resource. On Cloudflare the first free resource is a Turnstile widget; on Neon it is the first project. Render's first free resource is the web service of M0-3, so M0-3 completes the Render row.
+- **Names.** Any name that the owner chooses at a provider (a workspace, a project, a subdomain, a widget) holds no personal data.
+- **The provider table.** A new note in `docs/research/` holds one row for each provider: the card request (yes or no, and at which step), the free limits that the M0 spikes depend on, the link to the provider's page and the date read. The assistant drafts each limit from the provider's page; the owner checks each row against the page or the account dashboard. The Anthropic row records the spend limit and the auto-reload setting.
+- **What the table never holds.** An account email, an account id, a project id, the owner's plan or the credit amount.
+
+### Documents that ride in this pull request
+
+- The M0 cut: M0-1 becomes "done", accepted by the owner on 2026-11-29. M0-2 becomes "done" in the last commit of the slice.
+- The new file [Hosting candidates](../opening-decisions/hosting-candidates.md).
+- The changes to `CLAUDE.md` and plan.md that part 1 lists.
+
+## 6. Testing decisions
+
+A good test here runs the real hook through a real git command and checks only what the owner would see: the command is blocked or it passes. It does not check how the hook is written.
+
+**The seam.** One seam for part 1: `git commit` and `git push` in a throwaway repository with a local bare remote, with `core.hooksPath` set to the hooks under test. Prior art: the cases of check 5 in the [M0-1 spec](./m0-1-first-push.md).
+
+**Time box (for the owner's approval).** Part 1: two review rounds at most, as plan.md section 9.3 sets; a third rejection comes to the owner as a decision brief. Part 2: two hours of the owner's time. A signup that is not complete after 30 minutes stops and comes to the owner as a decision brief.
+
+**Pass or fail criteria, part 1.** Every case must give the expected result. One wrong result fails part 1.
+
+| Case | Expected result |
+|---|---|
+| Commit: a Postgres URL with a password, in each of the three scheme forms | Blocked |
+| Commit: a Postgres URL with no password | Passes |
+| Commit: a string with the shape of a Turnstile secret key | Blocked |
+| Commit: a string with the shape of a Turnstile site key | Passes |
+| Commit: a token that a default rule covers | Blocked |
+| Commit: each bypass case of M0-1 check 5 | Blocked, as before |
+| Commit: the tracked config is missing, or holds an allowlist or a disabled rule | Blocked |
+| Push: a secret in a commit that was made with `--no-verify` | Blocked |
+| Push: a secret in a commit that was applied with `git am` | Blocked |
+| Push: a secret in a commit message only | Blocked |
+| Push: a secret that one commit adds and a later commit removes | Blocked |
+| Push: a secret that only a merge commit brings in | Blocked |
+| Push: a secret in a file that `gitleaks git` skips by name | Blocked |
+| Push: a new branch, with a secret in a commit that no remote holds | Blocked |
+| Push: a tag that points to a commit with a secret | Blocked |
+| Push: gitleaks is missing, or the tracked config is missing | Blocked |
+| Push: clean commits, on an existing branch and on a new branch | Passes |
+| Push: the deletion of a remote branch | Passes |
+| The repository: `gitleaks git` over the history and `gitleaks stdin` over every tracked file, each with the tracked config | No leak |
+
+**Pass or fail criteria, the real secrets.** The owner runs the real-secret check and reports each result. The value never appears in a session.
+
+| Real secret | Expected result | On a fail |
+|---|---|---|
+| The API key | Blocked | The rule set is fixed before part 2 goes on |
+| The Neon database URL with its password | Blocked | The same |
+| The Turnstile secret key | Blocked | The same |
+| The Turnstile site key | Not blocked | Rule 2 is fixed |
+
+**Pass or fail criteria, part 2.**
+
+| Check | Pass | Fail |
+|---|---|---|
+| Card request, for each of Cloudflare, Neon and Render | No card request at signup or at the first free resource | Any card request. The owner enters no card. The provider fails, and the owner gets a decision brief |
+| The Claude Console | The credit is claimed. The workspace exists with a US$5 monthly limit. Auto-reload is off. No card is on file | A card request, or a limit that cannot be set. The owner gets a decision brief |
+| One key | The Console shows one key in total, and it sits in the limited workspace | Any other key exists |
+| The provider table | One row for each provider. Each limit has a link and a date. The owner has checked each row | A row with no source, or a row that the owner has not checked |
+
+**Reviews.** The review agent reads the guard diff when the last guard ticket is done, with a security pass. The owner reads the hook scripts and the config. Part 2 starts only after both. The review agent reads the whole diff again when the last ticket is done.
+
+## 7. Out of scope
+
+- Any deploy, any hello endpoint and any Worker. They start in M0-3.
+- Placing a key in a local file or in a host's secret store. The first slice that calls the API does it.
+- A gitleaks scan in CI. It joins in M1 (plan.md section 9.3).
+- A rule for a database password outside a URL, such as a separate password variable.
+- The Railway and Vercel fallbacks. They are tested only on a failure ([Hosting candidates](../opening-decisions/hosting-candidates.md)).
+- The embedding source and its daily limit. They belong to M0-5.
+- The full rule for environments and secrets. It is an M1 opening decision.
+
+## 8. Further notes
+
+- **Limits that remain.** `git push --no-verify` skips the `pre-push` hook. No hook runs for a merge made on GitHub. The scans still miss text that is not UTF-8, compressed or encoded content, a file that Git LFS stores, and a format with no rule. GitHub push protection is the next line; whether it covers a Neon URL is not verified.
+- **Rule 1 also blocks a local database URL** whose password has six or more characters. No allow path exists, so an example file uses a URL with no password. M1 meets this first.
+- **When the `pre-push` hook blocks a push.** The secret is already in a local commit. Removing it rewrites the branch, and a force-push is not allowed. So the case comes to the owner as a decision brief, and the secret is revoked first.
+- **The M0-1 hook stays in force** on `main` until this slice merges. The new hooks run in the slice's own worktree from the first guard commit.
+- **A rule that fails a real secret** is fixed in this slice, on the same branch, and the test script gains the case.
+
+## 9. High-risk mark
+
+Yes. The slice touches a guard (both hooks, the gitleaks config, the tests of the hooks, the agents' settings file) and privacy (secrets). It also touches money (the spend limit on real API spend).
