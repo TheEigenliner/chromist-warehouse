@@ -14,6 +14,8 @@ Amended by the owner on 2026-11-29, after the same review: the limit of the remo
 
 Amended by the owner on 2026-11-29, after the review of the real-secret check: what the check does beyond its first description (sections 5, 6 and 8).
 
+Amended by the owner on 2026-11-30, after the review of the rules for coding agents: a fourth rule, for the Claude Code settings file (section 5).
+
 The slice has two parts, in this order. Part 1 is the guard work. Part 2 is the accounts. No key exists before part 1 passes its review.
 
 ## 1. Observable result
@@ -100,6 +102,7 @@ The secret scan gains rules for the two formats. A second hook scans every commi
   6. **The shell does not show the value.** The trace of the shell is off, and so is the export of every variable. The value is an argument of the shell's own `printf` only, which starts no program, so no process list shows it. The review found that the environment of gitleaks held the value with the export on, and that a function with the name `printf` could get the value.
   7. **A NUL byte.** A NUL byte of the input becomes a newline. A shell drops a NUL byte from a value, so the first version joined a token that had a NUL byte after each character, and it reported "blocked" for text that the hooks miss.
 - **Rules for coding agents.** The Guards section of `CLAUDE.md` gains three rules: never push with `--no-verify`; never change a file in `.githooks/` without the owner's approval; never read, print or copy a secret file or a secret value.
+- **A fourth rule (owner, 2026-11-30).** The plan.md point below makes the Claude Code settings file a build guard, but none of the three rules named it. So the Guards section gains a fourth rule: never change the Claude Code settings file without the owner's approval.
 - **A deny rule for the agents' file tools (new in this spec).** A tracked Claude Code settings file denies the agents' file tools access to the secret files that `.gitignore` lists. Whether the rule also stops a shell command is checked in the ticket and recorded; the `CLAUDE.md` rule covers the rest. The file joins the public list of plan.md section 7.
 - **plan.md.** Section 9.3: the build guards become every file in `.githooks/` and the Claude Code settings file, and the M0 row of the checks table names both hooks. Section 7: the secret scanner paragraph names the tracked config and the `pre-push` hook. Section 11: the hosting candidates bullet links to its answer.
 
