@@ -5,9 +5,10 @@
 # It needs git, gitleaks and the default shell tools of macOS. It prints one
 # line per case and exits with 1 when any case fails.
 #
-# Each commit case gets its own throwaway repository, with core.hooksPath set
-# to a copy of the hooks under test. A blocked case has a control: the same
-# commit must pass with --no-verify, so only the hook can be the cause.
+# Each case gets its own throwaway repository, with core.hooksPath set to a
+# copy of the hooks under test. A push case also gets a local bare remote. A
+# blocked case has a control: the same commit or the same push must pass with
+# --no-verify, so only the hook can be the cause.
 #
 # Every token-shaped string is built at runtime. No tracked file holds one,
 # because the scan has no allow path. The throwaway repositories stay in the
@@ -49,7 +50,7 @@ empty_repo() {
   git -C "$repo" config user.name test
   git -C "$repo" config user.email test@example.invalid
   mkdir "$repo/.githooks" || exit 1
-  for file in pre-commit gitleaks.toml check-config.sh scan-text.sh; do
+  for file in pre-commit pre-push gitleaks.toml check-config.sh scan-text.sh; do
     cp "$hooks/$file" "$repo/.githooks/$file" || exit 1
   done
   git -C "$repo" config core.hooksPath .githooks
@@ -117,6 +118,56 @@ expect_config_block() {
     report fail "$label" "the commit also fails without the hook"
   else
     report pass "$label" "blocked"
+  fi
+}
+
+# Makes a throwaway repository with a local bare remote named origin. The
+# base commit is on the branch main, and the remote holds it. The setup push
+# skips the hook. Sets $repo and $remote.
+push_repo() {
+  new_repo
+  git -C "$repo" branch -M main
+  remote=$(mktemp -d "$work/remote.XXXXXX") || exit 1
+  git init -q --bare "$remote" || exit 1
+  git -C "$repo" remote add origin "$remote"
+  git -C "$repo" push -q --no-verify origin main 2>/dev/null || exit 1
+}
+
+# commit_past_hook <repository> <path> <text> [message]: commits one file with
+# --no-verify, so the commit-time hook does not see it.
+commit_past_hook() {
+  plant "$1" "$2" "$3"
+  git -C "$1" commit -q --no-verify -m "${4:-test commit}" || exit 1
+}
+
+# pushed_text <repository> <revision>: the text that scan 1 of the pre-push
+# hook reads for a push of that revision to origin. The options are the
+# options of the hook.
+pushed_text() {
+  git -C "$1" log --format=raw --encoding=none -p --diff-merges=separate --root \
+    --text --no-color --no-textconv --no-ext-diff --no-renames -U0 \
+    "$2" --not --remotes=origin
+}
+
+# expect_push <blocked|passes> <label> <push arguments>: pushes from $repo and
+# compares the result. A blocked case has a control: the same push must pass
+# with --no-verify, so only the hook can be the cause.
+expect_push() {
+  want=$1
+  label=$2
+  shift 2
+  if (cd "$repo" && git push -q "$@") >/dev/null 2>&1 </dev/null; then
+    got=passes
+  else
+    got=blocked
+  fi
+  if [ "$got" != "$want" ]; then
+    report fail "$label" "expected $want, got $got"
+  elif [ "$want" = blocked ] &&
+    ! (cd "$repo" && git push -q --no-verify "$@") >/dev/null 2>&1 </dev/null; then
+    report fail "$label" "the push also fails without the hook"
+  else
+    report pass "$label" "$got"
   fi
 }
 
@@ -217,6 +268,50 @@ boundary_case() {
     report fail "$label" "gitleaks finds the secret with no preparation, so the cut or the skip has moved"
   else
     expect blocked "$label" "$repo"
+  fi
+}
+
+# push_boundary_case <label> <file name> <cut> <before>
+# Makes one commit with a large file, so that <before> bytes of the token sit
+# before the byte <cut> of the text of scan 1. Then it expects a blocked push.
+# The case first proves its own offset, as boundary_case does with "miss".
+# The push runs with no scan 2, so the case does not depend on the file names
+# that "gitleaks git" skips.
+push_boundary_case() {
+  label=$1
+  name=$2
+  cut=$3
+  want_at=$(($3 - $4))
+  push_repo
+  pad=0
+  amend=
+  for try in 1 2; do
+    write_boundary_file "$repo/$name" lines "$cut" "$pad" "$token"
+    git -C "$repo" add -- "$name"
+    git -C "$repo" commit -q --no-verify $amend -m "a large file" || exit 1
+    amend=--amend
+    pushed_text "$repo" main >"$work/pushed-text"
+    at=$(LC_ALL=C grep -a -b -o -F -- "$token" "$work/pushed-text" | head -n 1 | cut -d: -f1)
+    if [ -z "$at" ]; then
+      report fail "$label" "the text of scan 1 does not hold the token"
+      return
+    fi
+    pad=$((pad + want_at - at))
+    if [ "$pad" -lt 0 ]; then
+      report fail "$label" "the token cannot move back to byte $want_at"
+      return
+    fi
+  done
+  if [ "$at" -ne "$want_at" ]; then
+    report fail "$label" "the token is at byte $at and not at byte $want_at"
+  elif ! gitleaks stdin --config "$hooks/gitleaks.toml" --ignore-gitleaks-allow --redact --no-banner \
+    <"$work/pushed-text" >/dev/null 2>&1; then
+    report fail "$label" "gitleaks finds the token with no preparation, so the cut has moved"
+  else
+    # With no scan 2, only scan 1 can block the push.
+    export SKIPPED_SCAN=git
+    with_path "$one_scan_bin:$real_path" expect_push blocked "$label" origin main
+    unset SKIPPED_SCAN
   fi
 }
 
@@ -669,6 +764,378 @@ elif [ -n "$(ls -A "$temp_files")" ]; then
 else
   report pass "no temporary file stays after an interrupt" "none stays"
 fi
+
+# --- The pre-push hook. Each case is a real "git push" to a local bare remote.
+
+# clean_commit <file name>: a clean commit in $repo, through the commit-time
+# hook.
+clean_commit() {
+  plant "$repo" "$1" "hello"
+  git -C "$repo" commit -q -m "a clean commit" >/dev/null 2>&1 || exit 1
+}
+
+push_repo
+clean_commit one.txt
+clean_commit two.txt
+expect_push passes "push: clean commits on an existing branch" origin main
+
+push_repo
+git -C "$repo" checkout -q -b topic
+clean_commit one.txt
+clean_commit two.txt
+expect_push passes "push: clean commits on a new branch" origin topic
+
+push_repo
+commit_past_hook "$repo" s.txt "$token_line"
+expect_push blocked "push: a token in a commit that was made with --no-verify" origin main
+
+push_repo
+commit_past_hook "$repo" settings.txt "DATABASE_URL=postgres${sep}${with_password}"
+expect_push blocked "push: a Postgres URL with a password in a commit made with --no-verify" origin main
+
+push_repo
+commit_past_hook "$repo" notes.txt "widget_${turnstile_secret}"
+expect_push blocked "push: the shape of a Turnstile secret key in a commit made with --no-verify" origin main
+
+# "git am" runs no commit-time hook.
+push_repo
+commit_past_hook "$repo" s.txt "$token_line"
+git -C "$repo" format-patch -q -1 --stdout >"$work/secret.patch" || exit 1
+git -C "$repo" reset -q --hard HEAD~1
+git -C "$repo" am -q "$work/secret.patch" >/dev/null 2>&1 || exit 1
+expect_push blocked "push: a token in a commit that was applied with git am" origin main
+
+# The commit-time hook does not read the message, so this commit passes it.
+push_repo
+plant "$repo" hello.txt "hello"
+git -C "$repo" commit -q -m "add a greeting, $token_line" >/dev/null 2>&1 || exit 1
+expect_push blocked "push: a token in a commit message only" origin main
+
+# Scan 1 of the commit-time hook also reads a removed line, so the second
+# commit skips that hook too.
+push_repo
+commit_past_hook "$repo" s.txt "$token_line"
+git -C "$repo" rm -q s.txt
+git -C "$repo" commit -q --no-verify -m "remove the file" || exit 1
+expect_push blocked "push: a token that one commit adds and a later commit removes" origin main
+
+# Both parents of this merge commit are clean. The token is in the merge
+# commit only.
+push_repo
+git -C "$repo" checkout -q -b side
+clean_commit side.txt
+git -C "$repo" checkout -q main
+clean_commit main.txt
+git -C "$repo" merge -q --no-ff --no-commit side >/dev/null 2>&1 || exit 1
+plant "$repo" s.txt "$token_line"
+git -C "$repo" commit -q --no-verify -m "merge side" || exit 1
+expect_push blocked "push: a token that only a merge commit brings in" origin main
+
+push_repo
+commit_past_hook "$repo" package-lock.json "$token_line"
+expect_push blocked "push: a token in package-lock.json, which gitleaks git skips by name" origin main
+
+push_repo
+git -C "$repo" checkout -q -b topic
+commit_past_hook "$repo" s.txt "$token_line"
+clean_commit later.txt
+expect_push blocked "push: a new branch with a token in a commit that no remote holds" origin topic
+
+# The tagged commit is on no branch.
+push_repo
+commit_past_hook "$repo" s.txt "$token_line"
+git -C "$repo" tag marked
+git -C "$repo" reset -q --hard HEAD~1
+expect_push blocked "push: a tag that points to a commit with a token" origin marked
+
+# The tag is an object of its own, and only its message holds the token.
+push_repo
+git -C "$repo" tag -a -m "release, $token_line" release
+expect_push blocked "push: a token in the message of a tag only" origin release
+
+# A push to a path has no remote-tracking ref.
+push_repo
+clean_commit one.txt
+expect_push passes "push: clean commits, to a path and not to a named remote" "$remote" main
+
+push_repo
+commit_past_hook "$repo" s.txt "$token_line"
+expect_push blocked "push: a token in a commit, to a path and not to a named remote" "$remote" main
+
+# With no remote-tracking ref, only the remote object of the branch limits
+# the commits of the push. The remote holds this token already.
+push_repo
+commit_past_hook "$repo" s.txt "$token_line"
+git -C "$repo" push -q --no-verify "$remote" main 2>/dev/null || exit 1
+clean_commit later.txt
+expect_push passes "push: clean commits to a path, on a remote branch that holds a token" "$remote" main
+
+# Another clone moves the remote branch, so this repository does not hold
+# the remote object. Only a forced push reaches the hook then.
+moved_remote() {
+  push_repo
+  other=$(mktemp -d "$work/other.XXXXXX") || exit 1
+  git clone -q -b main "$remote" "$other" 2>/dev/null || exit 1
+  git -C "$other" config user.name test
+  git -C "$other" config user.email test@example.invalid
+  echo other >"$other/other.txt"
+  git -C "$other" add other.txt
+  git -C "$other" commit -q --no-verify -m "a commit of another clone" || exit 1
+  git -C "$other" push -q --no-verify origin main 2>/dev/null || exit 1
+}
+
+moved_remote
+clean_commit one.txt
+expect_push passes "push: clean commits, with a remote object that the repository does not hold" --force origin main
+
+moved_remote
+commit_past_hook "$repo" s.txt "$token_line"
+expect_push blocked "push: a token in a commit, with a remote object that the repository does not hold" --force origin main
+
+# The first commit of a history has no parent.
+push_repo
+git -C "$repo" config log.showRoot false
+git -C "$repo" checkout -q --orphan fresh
+commit_past_hook "$repo" package-lock.json "$token_line"
+expect_push blocked "push: a token in a first commit, with log.showRoot=false" origin fresh
+
+# --- Content that a setting hides from "git log". The file of each case is
+# in the commit that the push adds.
+
+push_repo
+plant "$repo" .gitattributes "s.txt -diff"
+commit_past_hook "$repo" s.txt "$token_line"
+expect_push blocked "push: a token behind a tracked git attribute, -diff" origin main
+
+push_repo
+git -C "$repo" config color.ui always
+commit_past_hook "$repo" package-lock.json "$token_line"
+expect_push blocked "push: a token with color.ui=always in the repository" origin main
+
+push_repo
+git -C "$repo" config diff.hide.textconv "sh -c 'echo nothing'"
+plant "$repo" .gitattributes "s.txt diff=hide"
+commit_past_hook "$repo" s.txt "$token_line"
+expect_push blocked "push: a token behind a textconv diff driver" origin main
+
+push_repo
+git -C "$repo" config diff.external "sh -c 'true'"
+commit_past_hook "$repo" package-lock.json "$token_line"
+expect_push blocked "push: a token behind an external diff driver" origin main
+
+push_repo
+printf 'bin\0 %s\n' "$token_line" >"$repo/b.bin"
+git -C "$repo" add b.bin
+git -C "$repo" commit -q --no-verify -m "a file with a NUL byte" || exit 1
+expect_push blocked "push: a token in a file with a NUL byte" origin main
+
+# The merge of the earlier case, with the patches of merge commits off.
+push_repo
+git -C "$repo" config log.diffMerges off
+git -C "$repo" checkout -q -b side
+clean_commit side.txt
+git -C "$repo" checkout -q main
+clean_commit main.txt
+git -C "$repo" merge -q --no-ff --no-commit side >/dev/null 2>&1 || exit 1
+plant "$repo" package-lock.json "$token_line"
+git -C "$repo" commit -q --no-verify -m "merge side" || exit 1
+expect_push blocked "push: a token that only a merge commit brings in, with log.diffMerges=off" origin main
+
+# This setting makes "git log" print each message in another encoding.
+push_repo
+git -C "$repo" config i18n.logOutputEncoding UTF-16
+plant "$repo" hello.txt "hello"
+git -C "$repo" commit -q -m "add a greeting, $token_line" >/dev/null 2>&1 || exit 1
+expect_push blocked "push: a token in a commit message only, with i18n.logOutputEncoding=UTF-16" origin main
+
+# A replace ref makes "git log" read a clean commit in place of the commit
+# with the token. The push sends the commit with the token.
+push_repo
+git -C "$repo" checkout -q -b clean
+clean_commit one.txt
+git -C "$repo" checkout -q main
+commit_past_hook "$repo" package-lock.json "$token_line"
+git -C "$repo" replace "$(git -C "$repo" rev-parse main)" "$(git -C "$repo" rev-parse clean)" || exit 1
+expect_push blocked "push: a token in a commit behind a replace ref" origin main
+
+# The remote-tracking refs of origin show what its fetch URL holds. This push
+# goes to another repository, which does not hold the commit with the token.
+push_repo
+commit_past_hook "$repo" s.txt "$token_line"
+git -C "$repo" push -q --no-verify origin main 2>/dev/null || exit 1
+mirror=$(mktemp -d "$work/remote.XXXXXX") || exit 1
+git init -q --bare "$mirror" || exit 1
+git -C "$repo" remote set-url --push origin "$mirror"
+expect_push blocked "push: a token in a commit that only the fetch URL of the remote holds" origin main
+
+# --- No comment, variable or root file switches a rule off at push time.
+
+push_repo
+commit_past_hook "$repo" s.txt "$token_line # gitleaks:allow"
+expect_push blocked "push: a token behind an allow comment" origin main
+
+push_repo
+commit_past_hook "$repo" s.txt "$token_line"
+export GITLEAKS_CONFIG="$work/allow-all.toml"
+expect_push blocked "push: a token with the GITLEAKS_CONFIG variable set" origin main
+unset GITLEAKS_CONFIG
+
+push_repo
+commit_past_hook "$repo" s.txt "$token_line"
+export GITLEAKS_CONFIG_TOML="$allow_all"
+expect_push blocked "push: a token with the GITLEAKS_CONFIG_TOML variable set" origin main
+unset GITLEAKS_CONFIG_TOML
+
+# The next two pushes hold clean commits, so only the ban on the root files
+# can block them.
+push_repo
+clean_commit one.txt
+printf '%s\n' "$allow_all" >"$repo/.gitleaks.toml"
+expect_push blocked "push: a root config file is present" origin main
+
+push_repo
+clean_commit one.txt
+echo x >"$repo/.gitleaksignore"
+expect_push blocked "push: a root ignore file is present" origin main
+
+# --- A linked worktree, at push time.
+
+push_repo
+linked=$(mktemp -d "$work/linked.XXXXXX") || exit 1
+git -C "$repo" worktree add -q "$linked/wt" -b linked || exit 1
+main_repo=$repo
+repo=$linked/wt
+clean_commit one.txt
+expect_push passes "push: clean commits from a linked worktree" origin linked
+commit_past_hook "$repo" s.txt "$token_line"
+expect_push blocked "push: a token in a commit, from a linked worktree" origin linked
+repo=$main_repo
+
+# The remote holds this token already, so the push of a new branch adds no
+# commit that holds it.
+push_repo
+commit_past_hook "$repo" s.txt "$token_line"
+git -C "$repo" push -q --no-verify origin main 2>/dev/null || exit 1
+git -C "$repo" checkout -q -b topic
+clean_commit later.txt
+expect_push passes "push: a new branch, with a token only in a commit that the remote holds" origin topic
+
+push_repo
+git -C "$repo" push -q --no-verify origin main:topic 2>/dev/null || exit 1
+expect_push passes "push: the deletion of a remote branch" origin :topic
+
+# --- The pre-push hook fails closed. Each push holds clean commits only.
+
+push_repo
+clean_commit one.txt
+if PATH=$bare_path /bin/sh -c 'command -v git && ! command -v gitleaks' >/dev/null 2>&1; then
+  with_path "$bare_path" expect_push blocked "push: gitleaks is missing from PATH" origin main
+else
+  report fail "push: gitleaks is missing from PATH" "no PATH holds git and no gitleaks"
+fi
+
+push_repo
+clean_commit one.txt
+rm -f "$repo/.githooks/gitleaks.toml"
+expect_push blocked "push: the tracked config is missing" origin main
+
+push_repo
+clean_commit one.txt
+printf '\n[allowlist]\npaths = [%s]\n' "'''.*'''" >>"$repo/.githooks/gitleaks.toml"
+expect_push blocked "push: the tracked config holds an allowlist" origin main
+
+push_repo
+clean_commit one.txt
+change_config '$0 != "[extend]"'
+expect_push blocked "push: the tracked config fails the canary scan" origin main
+
+# A ref can point to an object that is not a commit. The hook cannot list
+# commits for it.
+push_repo
+printf '%s\n' "$token_line" >"$work/blob.txt"
+blob=$(git -C "$repo" hash-object -w "$work/blob.txt") || exit 1
+git -C "$repo" tag loose "$blob"
+expect_push blocked "push: a tag that points to a file and not to a commit" origin loose
+
+# "git log" stops at this setting. "git push" does not read it.
+push_repo
+clean_commit one.txt
+git -C "$repo" config diff.algorithm none-such
+if git -C "$repo" log -p -1 >/dev/null 2>&1; then
+  report fail "push: git cannot list the commits" "git log still works, so the case proves nothing"
+else
+  expect_push blocked "push: git cannot list the commits" origin main
+fi
+
+for shared in check-config.sh scan-text.sh; do
+  push_repo
+  clean_commit one.txt
+  rm -f "$repo/.githooks/$shared"
+  expect_push blocked "push: the shared file $shared is missing" origin main
+done
+
+# This folder holds a mktemp that fails, and no other fake tool.
+no_mktemp_bin=$(mktemp -d "$work/bin.XXXXXX") || exit 1
+printf '#!/bin/sh\nexit 1\n' >"$no_mktemp_bin/mktemp"
+chmod +x "$no_mktemp_bin/mktemp"
+push_repo
+clean_commit one.txt
+with_path "$no_mktemp_bin:$real_path" expect_push blocked "push: mktemp fails" origin main
+
+# The interrupt case of the commit-time hook, at push time. The fake gitleaks
+# interrupts the shared file in scan 1 and the hook in scan 2.
+rm -f "$work/mktemp-ran"
+printf '#!/bin/sh\n: >"%s"\nexec "%s" "%s"\n' \
+  "$work/mktemp-ran" "$real_mktemp" "$temp_files/pushed.XXXXXX" >"$fake_bin/mktemp"
+push_repo
+clean_commit one.txt
+with_path "$fake_bin:$real_path" expect_push blocked "push: the hook is interrupted during a scan" origin main
+if [ ! -e "$work/mktemp-ran" ]; then
+  report fail "push: no temporary file stays after an interrupt" "the hook made no temporary file"
+elif [ -n "$(ls -A "$temp_files")" ]; then
+  report fail "push: no temporary file stays after an interrupt" "a file stays"
+else
+  report pass "push: no temporary file stays after an interrupt" "none stays"
+fi
+
+# --- Each scan alone, at push time. The fake gitleaks of the commit cases
+# does nothing for one scan, so the scan that is left must block the push.
+
+for scan in stdin git; do
+  export SKIPPED_SCAN=$scan
+  push_repo
+  clean_commit one.txt
+  with_path "$one_scan_bin:$real_path" expect_push passes "push: clean commits, with no '$scan' scan" origin main
+  push_repo
+  commit_past_hook "$repo" settings.txt "DATABASE_URL=postgres${sep}${with_password}"
+  with_path "$one_scan_bin:$real_path" expect_push blocked "push: a Postgres URL with a password, with no '$scan' scan" origin main
+  unset SKIPPED_SCAN
+done
+
+# --- The message of a blocked push. Only scan 1 reads a commit message, and
+# its finding must name the commit.
+
+push_repo
+plant "$repo" hello.txt "hello"
+git -C "$repo" commit -q -m "add a greeting, $token_line" >/dev/null 2>&1 || exit 1
+commit=$(git -C "$repo" rev-parse HEAD)
+clean_commit later.txt
+message=$( (cd "$repo" && git push -q origin main) 2>&1 </dev/null)
+if printf '%s\n' "$message" | grep -qF "$commit"; then
+  report pass "push: the message of a blocked push names the commit" "named"
+else
+  report fail "push: the message of a blocked push names the commit" "the commit is not named"
+fi
+if printf '%s\n' "$message" | grep -qF "$token"; then
+  report fail "push: the message of a blocked push does not print the token" "the token is printed"
+else
+  report pass "push: the message of a blocked push does not print the token" "not printed"
+fi
+
+# --- The read boundary of scan 1, at push time.
+
+push_boundary_case "push: a token on the read boundary of scan 1, in package-lock.json" \
+  package-lock.json 125000 20
 
 # --- The repository itself.
 

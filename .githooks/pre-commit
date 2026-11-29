@@ -25,11 +25,18 @@
 #   config with the default rules off, or with one of these rules replaced or
 #   made too narrow for its canary, blocks the commit.
 #
-# The hook catches an accident. Its known limits:
-# - It does not run for --no-verify, a changed core.hooksPath, a rebase, a
-#   cherry-pick, a revert, a merge that git commits itself, "git am" or a
-#   merge made on GitHub.
-# - It does not read commit messages.
+# The other hook of this folder, pre-push, scans every commit that a push
+# would add to the remote, with its message. So it covers what this hook
+# does not see:
+# - a commit made with --no-verify, by a rebase, a cherry-pick, a revert, a
+#   merge that git commits itself or "git am";
+# - a secret in a commit message, and a secret that only a merge commit
+#   brings in.
+#
+# The hook catches an accident. The limits that remain with both hooks:
+# - "git push --no-verify" skips the pre-push hook, and a changed
+#   core.hooksPath skips both hooks.
+# - No hook runs for a merge made on GitHub.
 # - It sees only the pointer of a file that Git LFS stores.
 # - It misses a secret in text that is not UTF-8, in compressed or encoded
 #   content, and in a format that no rule covers.

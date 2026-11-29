@@ -5,7 +5,9 @@
 #   sh .githooks/scan-text.sh <hook name> <config file> <text file>
 # It prints nothing and exits with 0 when gitleaks finds no leak. It exits
 # with 1 when gitleaks finds a leak or when a step fails, and the hook blocks.
-# For each leak it prints the rule and the line of the text file.
+# For each leak it prints the rule and the line of the text file, in the
+# words "at line <number> of its text". The pre-push hook reads the number
+# from those words, so they stay as they are.
 # Every hook of this folder calls this one file for its scan 1.
 #
 # Two facts about "gitleaks stdin" (probes of 2026-11-29, gitleaks 8.30.1):
