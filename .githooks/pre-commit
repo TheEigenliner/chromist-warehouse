@@ -3,14 +3,31 @@
 # (plan.md section 7). Turn it on once per clone:
 #   git config core.hooksPath .githooks
 #
+# The rules are the default rules of gitleaks and the two rules of the tracked
+# config, .githooks/gitleaks.toml:
+# - a Postgres URL with a password;
+# - a Turnstile secret key.
+# The tracked config may only add rules. The hook blocks the commit when the
+# config is missing, when it holds an allowlist or a disabled rule, or when it
+# does not hold the line that turns on the default rules.
+#
 # The hook catches an accident. Its known limits:
-# - It does not run for --no-verify, a changed core.hooksPath, a rebase,
-#   "git am" or a merge made on GitHub.
+# - It does not run for --no-verify, a changed core.hooksPath, a rebase, a
+#   cherry-pick, a revert, a merge that git commits itself, "git am" or a
+#   merge made on GitHub.
 # - It does not read commit messages.
 # - It sees only the pointer of a file that Git LFS stores.
 # - It misses a secret in text that is not UTF-8, in compressed or encoded
-#   content, and in a format that gitleaks has no rule for.
+#   content, and in a format that no rule covers.
+# - The default rules of gitleaks carry their own allowlist. It makes scan 2
+#   skip some file names, such as package-lock.json, so only scan 1 reads
+#   those files.
+# - It reads the tracked config as plain text. It does not catch every config
+#   that weakens a rule: a rule that replaces a default rule under the same
+#   id, a rule that is made narrower, or the default rules line in the wrong
+#   place. A change to the config needs the owner's review.
 # GitHub push protection is the second line.
+# The tests are in .githooks/test-hooks.sh.
 
 if ! command -v gitleaks >/dev/null 2>&1; then
   echo "pre-commit: gitleaks is not installed, so the commit is blocked." >&2
@@ -33,6 +50,33 @@ for file in .gitleaks.toml .gitleaksignore; do
   fi
 done
 
+# The tracked config must exist, and it may only add rules. The check reads
+# the whole file, so the words are also not allowed in a comment.
+config="$root/.githooks/gitleaks.toml"
+if [ ! -f "$config" ]; then
+  echo "pre-commit: the scan config .githooks/gitleaks.toml is missing, so the commit is blocked." >&2
+  exit 1
+fi
+
+LC_ALL=C grep -Eiq 'allowlist|disabledrules' "$config"
+case $? in
+  1) ;;
+  0)
+    echo "pre-commit: .githooks/gitleaks.toml holds an allowlist or a disabled rule, so the commit is blocked." >&2
+    exit 1
+    ;;
+  *)
+    echo "pre-commit: .githooks/gitleaks.toml cannot be read, so the commit is blocked." >&2
+    exit 1
+    ;;
+esac
+
+if ! LC_ALL=C grep -qx 'useDefault = true' "$config"; then
+  echo "pre-commit: .githooks/gitleaks.toml does not turn on the default rules, so the commit is blocked." >&2
+  echo "pre-commit: it needs the line 'useDefault = true'." >&2
+  exit 1
+fi
+
 # Scan 1 reads the staged changes as plain text, so a git attribute, a colour
 # setting or a diff driver does not hide content from it.
 staged=$(mktemp) || exit 1
@@ -45,11 +89,11 @@ if ! git diff --cached --text --no-color --no-textconv --no-ext-diff -U0 >"$stag
 fi
 
 found=0
-gitleaks stdin --redact --no-banner --verbose --ignore-gitleaks-allow <"$staged" || found=1
+gitleaks stdin --config "$config" --redact --no-banner --verbose --ignore-gitleaks-allow <"$staged" || found=1
 
 # Scan 2 lets gitleaks read the staged diff itself. It covers a token that
 # scan 1 can miss at a read boundary in a very large diff.
-gitleaks git --pre-commit --staged --redact --no-banner --verbose --ignore-gitleaks-allow || found=1
+gitleaks git --pre-commit --staged --config "$config" --redact --no-banner --verbose --ignore-gitleaks-allow || found=1
 
 if [ "$found" -ne 0 ]; then
   echo "pre-commit: the staged changes hold a secret, so the commit is blocked." >&2

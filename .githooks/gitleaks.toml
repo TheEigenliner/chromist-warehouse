@@ -1,0 +1,27 @@
+# The rules of the secret scan (plan.md section 7). Every scan of the hooks in
+# this folder receives this file by an explicit option.
+#
+# This file only adds rules. The hooks refuse it when it names an allow path
+# or a disabled rule, also in a comment, or when the line that turns on the
+# default rules is not present exactly as written below.
+
+title = "Chromist Warehouse secret scan"
+
+[extend]
+useDefault = true
+
+# The password is six or more characters after the user name. A URL with no
+# password passes. The scheme may carry a driver suffix, as in
+# postgresql+psycopg.
+[[rules]]
+id = "postgres-url-password"
+description = "A Postgres URL with a password"
+regex = '''postgres(?:ql)?(?:\+[a-z0-9]+)?://[^:/\s"'@]+:([^@\s"']{6,})@'''
+
+# Cloudflare's published test keys show two lengths: 24 characters for a site
+# key and 35 for a secret key. The rule needs 35 or more, so a site key
+# passes. The prefix is an assumption until a real key confirms it.
+[[rules]]
+id = "turnstile-secret-key"
+description = "A Turnstile secret key"
+regex = '''\b0x4AAAAAAA[A-Za-z0-9_-]{25,}'''

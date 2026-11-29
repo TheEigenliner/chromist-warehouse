@@ -1,0 +1,396 @@
+#!/bin/sh
+# Tests the hooks of this folder through real git commands. Run it from any
+# folder of the repository:
+#   .githooks/test-hooks.sh
+# It needs git, gitleaks and the default shell tools of macOS. It prints one
+# line per case and exits with 1 when any case fails.
+#
+# Each commit case gets its own throwaway repository, with core.hooksPath set
+# to a copy of the hooks under test. A blocked case has a control: the same
+# commit must pass with --no-verify, so only the hook can be the cause.
+#
+# Every token-shaped string is built at runtime. No tracked file holds one,
+# because the scan has no allow path. The throwaway repositories stay in the
+# temporary folder of the system.
+
+hooks=$(CDPATH= cd "$(dirname "$0")" && pwd) || exit 1
+
+for tool in git gitleaks; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "test-hooks: $tool is not installed." >&2
+    exit 1
+  fi
+done
+
+# The owner's git settings and the variables of a running hook stay out of
+# the cases.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
+
+work=$(mktemp -d) || exit 1
+real_path=$PATH
+total=0
+failed=0
+
+# report <pass|fail> <label> <note>
+report() {
+  total=$((total + 1))
+  if [ "$1" = fail ]; then
+    failed=$((failed + 1))
+  fi
+  printf '%s %2d. %s (%s)\n' "$1" "$total" "$2" "$3"
+}
+
+# Makes a throwaway repository with the hooks under test and no commit.
+# Sets $repo.
+empty_repo() {
+  repo=$(mktemp -d "$work/repo.XXXXXX") || exit 1
+  git -C "$repo" init -q || exit 1
+  git -C "$repo" config user.name test
+  git -C "$repo" config user.email test@example.invalid
+  mkdir "$repo/.githooks" || exit 1
+  for file in pre-commit gitleaks.toml; do
+    cp "$hooks/$file" "$repo/.githooks/$file" || exit 1
+  done
+  git -C "$repo" config core.hooksPath .githooks
+}
+
+# Makes a throwaway repository with one base commit. The base commit skips
+# the hook, so a broken hook fails its own cases and not the setup.
+new_repo() {
+  empty_repo
+  echo base >"$repo/base.txt"
+  git -C "$repo" add -A
+  git -C "$repo" commit -q --no-verify -m base || exit 1
+}
+
+# plant <repository> <path> <text>: writes a file and stages it.
+plant() {
+  mkdir -p "$(dirname "$1/$2")"
+  printf '%s\n' "$3" >"$1/$2"
+  git -C "$1" add -- "$2"
+}
+
+# expect <blocked|passes> <label> <folder> [git options]: commits the staged
+# changes from the folder and compares the result.
+expect() {
+  want=$1
+  label=$2
+  where=$3
+  shift 3
+  if (cd "$where" && git "$@" commit -q -m "test commit") >/dev/null 2>&1 </dev/null; then
+    got=passes
+  else
+    got=blocked
+  fi
+  if [ "$got" != "$want" ]; then
+    report fail "$label" "expected $want, got $got"
+  elif [ "$want" = blocked ] &&
+    ! (cd "$where" && git "$@" commit -q --no-verify -m "control") >/dev/null 2>&1 </dev/null; then
+    report fail "$label" "the commit also fails without the hook"
+  else
+    report pass "$label" "$got"
+  fi
+}
+
+# with_path <PATH> <command>: runs the command with another PATH.
+with_path() {
+  PATH=$1
+  shift
+  "$@"
+  PATH=$real_path
+}
+
+# rand <count>: random letters and digits.
+rand() {
+  LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c "$1"
+}
+
+# The fixed tails keep a letter and a digit in every string.
+password="$(rand 10)x7"
+token="ghp_$(rand 34)7Q"
+token_line="token = \"$token\""
+sep='://'
+with_password="app:${password}@db.example.invalid/shop"
+no_password="app@db.example.invalid/shop"
+turnstile_prefix=0x4AAAAAAA
+turnstile_secret="${turnstile_prefix}$(rand 23)x7"
+turnstile_site="${turnstile_prefix}$(rand 12)x7"
+allow_all="[allowlist]
+paths = ['''.*''']"
+
+# --- Clean commits.
+
+empty_repo
+plant "$repo" hello.txt "hello"
+git -C "$repo" add .githooks
+expect passes "a clean first commit" "$repo"
+
+new_repo
+plant "$repo" hello.txt "hello"
+expect passes "a clean later commit" "$repo"
+
+new_repo
+plant "$repo" "sub/new file.txt" "hello"
+expect passes "a clean commit from a subfolder" "$repo/sub"
+
+new_repo
+git -C "$repo" rm -q base.txt
+expect passes "a clean commit that only deletes a file" "$repo"
+
+# --- The two rules of the tracked config.
+
+for scheme in postgres postgresql postgresql+psycopg; do
+  new_repo
+  plant "$repo" settings.txt "DATABASE_URL=${scheme}${sep}${with_password}"
+  expect blocked "a Postgres URL with a password, scheme $scheme" "$repo"
+done
+
+new_repo
+plant "$repo" settings.txt "DATABASE_URL=postgres${sep}${no_password}
+DATABASE_URL=postgresql${sep}${no_password}
+DATABASE_URL=postgresql+psycopg${sep}${no_password}"
+expect passes "a Postgres URL with no password, all three schemes" "$repo"
+
+new_repo
+plant "$repo" notes.txt "widget ${turnstile_secret}"
+expect blocked "the shape of a Turnstile secret key, ${#turnstile_secret} characters" "$repo"
+
+new_repo
+plant "$repo" page.html "<div class=\"cf-turnstile\" data-sitekey=\"${turnstile_site}\"></div>"
+expect passes "the shape of a Turnstile site key, ${#turnstile_site} characters" "$repo"
+
+# --- The default rules.
+
+new_repo
+plant "$repo" s.txt "$token_line"
+expect blocked "a token that a default rule covers" "$repo"
+
+empty_repo
+plant "$repo" s.txt "$token_line"
+expect blocked "a token in a first commit" "$repo"
+
+new_repo
+plant "$repo" base.txt "$token_line"
+expect blocked "a token added to a tracked file" "$repo"
+
+new_repo
+plant "$repo" "sub/my file.txt" "$token_line"
+expect blocked "a token in a file with a spaced name, from a subfolder" "$repo/sub"
+
+# --- The bypass cases of M0-1 check 5.
+
+new_repo
+plant "$repo" s.txt "$token_line # gitleaks:allow"
+expect blocked "a token behind an allow comment" "$repo"
+
+# The next four cases stage a clean change, so only the ban on the root files
+# can block the commit.
+new_repo
+printf '%s\n' "$allow_all" >"$repo/.gitleaks.toml"
+plant "$repo" hello.txt "hello"
+expect blocked "a root config file is present" "$repo"
+
+new_repo
+plant "$repo" .gitleaks.toml "$allow_all"
+rm -f "$repo/.gitleaks.toml"
+plant "$repo" hello.txt "hello"
+expect blocked "a root config file that is only staged" "$repo"
+
+new_repo
+echo x >"$repo/.gitleaksignore"
+plant "$repo" hello.txt "hello"
+expect blocked "a root ignore file is present" "$repo"
+
+new_repo
+plant "$repo" .gitleaksignore "x"
+rm -f "$repo/.gitleaksignore"
+plant "$repo" hello.txt "hello"
+expect blocked "a root ignore file that is only staged" "$repo"
+
+new_repo
+plant "$repo" s.txt "$token_line"
+printf '%s\n' "$allow_all" >"$work/allow-all.toml"
+export GITLEAKS_CONFIG="$work/allow-all.toml"
+expect blocked "a token with the GITLEAKS_CONFIG variable set" "$repo"
+unset GITLEAKS_CONFIG
+
+new_repo
+plant "$repo" s.txt "$token_line"
+export GITLEAKS_CONFIG_TOML="$allow_all"
+expect blocked "a token with the GITLEAKS_CONFIG_TOML variable set" "$repo"
+unset GITLEAKS_CONFIG_TOML
+
+new_repo
+plant "$repo" .gitattributes "s.txt -diff"
+plant "$repo" s.txt "$token_line"
+expect blocked "a token behind a tracked git attribute, -diff" "$repo"
+
+new_repo
+plant "$repo" .gitattributes "s.txt binary"
+plant "$repo" s.txt "$token_line"
+expect blocked "a token behind a tracked git attribute, binary" "$repo"
+
+new_repo
+mkdir -p "$repo/.git/info"
+echo "s.txt -diff" >"$repo/.git/info/attributes"
+plant "$repo" s.txt "$token_line"
+expect blocked "a token behind a git attribute in .git/info" "$repo"
+
+new_repo
+plant "$repo" s.txt "$token_line"
+expect blocked "a token with color.diff=always on the command line" "$repo" -c color.diff=always
+
+new_repo
+git -C "$repo" config color.ui always
+plant "$repo" s.txt "$token_line"
+expect blocked "a token with color.ui=always in the repository" "$repo"
+
+new_repo
+git -C "$repo" config diff.hide.textconv "sh -c 'echo nothing'"
+plant "$repo" .gitattributes "s.txt diff=hide"
+plant "$repo" s.txt "$token_line"
+expect blocked "a token behind a textconv diff driver" "$repo"
+
+new_repo
+git -C "$repo" config diff.external "sh -c 'true'"
+plant "$repo" s.txt "$token_line"
+expect blocked "a token behind an external diff driver" "$repo"
+
+new_repo
+printf 'bin\0 %s\n' "$token_line" >"$repo/b.bin"
+git -C "$repo" add b.bin
+expect blocked "a token in a file with a NUL byte" "$repo"
+
+# --- A linked worktree.
+
+new_repo
+linked=$(mktemp -d "$work/linked.XXXXXX") || exit 1
+git -C "$repo" worktree add -q "$linked/wt" -b linked || exit 1
+plant "$linked/wt" hello.txt "hello"
+expect passes "a clean commit in a linked worktree" "$linked/wt"
+plant "$linked/wt" s.txt "$token_line"
+expect blocked "a token in a linked worktree" "$linked/wt"
+
+# --- The tracked config.
+
+new_repo
+rm -f "$repo/.githooks/gitleaks.toml"
+plant "$repo" hello.txt "hello"
+expect blocked "the tracked config is missing" "$repo"
+
+# Each allowlist below is one that gitleaks accepts, so only the check of the
+# hook can block the commit.
+for table in '[allowlist]' '[[allowlists]]' '[[AllowLists]]' '[[rules.allowlists]]'; do
+  new_repo
+  printf '\n%s\npaths = [%s]\n' "$table" "'''.*'''" >>"$repo/.githooks/gitleaks.toml"
+  plant "$repo" hello.txt "hello"
+  expect blocked "the tracked config holds an allowlist, spelling $table" "$repo"
+done
+
+new_repo
+printf '[extend]\nuseDefault = true\ndisabledRules = ["github-pat"]\n' >"$repo/.githooks/gitleaks.toml"
+plant "$repo" hello.txt "hello"
+expect blocked "the tracked config holds a disabled rule" "$repo"
+
+new_repo
+printf '[extend]\nuseDefault = false\n' >"$repo/.githooks/gitleaks.toml"
+plant "$repo" hello.txt "hello"
+expect blocked "the tracked config leaves the default rules off" "$repo"
+
+# --- Each scan alone. This gitleaks does nothing for one scan and is the real
+# gitleaks for the other, so the scan that is left must hold the tracked
+# config to block a Postgres URL.
+
+real_gitleaks=$(command -v gitleaks)
+one_scan_bin=$(mktemp -d "$work/bin.XXXXXX") || exit 1
+printf '#!/bin/sh\nif [ "$1" = "$SKIPPED_SCAN" ]; then\n  exit 0\nfi\nexec "%s" "$@"\n' \
+  "$real_gitleaks" >"$one_scan_bin/gitleaks"
+chmod +x "$one_scan_bin/gitleaks"
+
+for scan in stdin git; do
+  new_repo
+  plant "$repo" settings.txt "DATABASE_URL=postgres${sep}${with_password}"
+  export SKIPPED_SCAN=$scan
+  with_path "$one_scan_bin:$real_path" expect blocked "a Postgres URL with a password, with no '$scan' scan" "$repo"
+  unset SKIPPED_SCAN
+done
+
+# --- The hook fails closed.
+
+# A PATH with no gitleaks: each folder that holds gitleaks is left out.
+bare_path=
+old_ifs=$IFS
+IFS=:
+for dir in $real_path; do
+  if [ -n "$dir" ] && [ ! -x "$dir/gitleaks" ]; then
+    bare_path="${bare_path:+$bare_path:}$dir"
+  fi
+done
+IFS=$old_ifs
+
+new_repo
+plant "$repo" hello.txt "hello"
+# A new shell looks the tools up again; this shell remembers where git is.
+if PATH=$bare_path /bin/sh -c 'command -v git && ! command -v gitleaks' >/dev/null 2>&1; then
+  with_path "$bare_path" expect blocked "gitleaks is missing from PATH" "$repo"
+else
+  report fail "gitleaks is missing from PATH" "no PATH holds git and no gitleaks"
+fi
+
+# A fake mktemp comes first on PATH for the next cases.
+fake_bin=$(mktemp -d "$work/bin.XXXXXX") || exit 1
+printf '#!/bin/sh\nexit 1\n' >"$fake_bin/mktemp"
+chmod +x "$fake_bin/mktemp"
+
+new_repo
+plant "$repo" hello.txt "hello"
+with_path "$fake_bin:$real_path" expect blocked "mktemp fails" "$repo"
+
+# This mktemp makes the temporary file in a known folder and leaves a mark.
+# The fake gitleaks interrupts the hook while that file exists.
+temp_files=$(mktemp -d "$work/temp.XXXXXX") || exit 1
+real_mktemp=$(command -v mktemp)
+printf '#!/bin/sh\n: >"%s"\nexec "%s" "%s"\n' \
+  "$work/mktemp-ran" "$real_mktemp" "$temp_files/staged.XXXXXX" >"$fake_bin/mktemp"
+printf '#!/bin/sh\nkill -TERM "$PPID"\nexit 0\n' >"$fake_bin/gitleaks"
+chmod +x "$fake_bin/gitleaks"
+
+new_repo
+plant "$repo" hello.txt "hello"
+with_path "$fake_bin:$real_path" expect blocked "the hook is interrupted during a scan" "$repo"
+if [ ! -e "$work/mktemp-ran" ]; then
+  report fail "no temporary file stays after an interrupt" "the hook made no temporary file"
+elif [ -n "$(ls -A "$temp_files")" ]; then
+  report fail "no temporary file stays after an interrupt" "a file stays"
+else
+  report pass "no temporary file stays after an interrupt" "none stays"
+fi
+
+# --- The repository itself.
+
+root=$(git -C "$hooks" rev-parse --show-toplevel) || exit 1
+config="$root/.githooks/gitleaks.toml"
+
+if gitleaks git --config "$config" --ignore-gitleaks-allow --redact --no-banner "$root" >/dev/null 2>&1; then
+  report pass "gitleaks git over the history of the repository" "no leak"
+else
+  report fail "gitleaks git over the history of the repository" "a leak or an error"
+fi
+
+# One scan for each tracked file. xargs stops at the first file that fails.
+if git -C "$root" ls-files -z >"$work/tracked-files" &&
+  [ -s "$work/tracked-files" ] &&
+  (cd "$root" && CONFIG=$config xargs -0 sh -c '
+    for file; do
+      gitleaks stdin --config "$CONFIG" --ignore-gitleaks-allow --redact --no-banner <"$file" >/dev/null 2>&1 || exit 255
+    done' sh <"$work/tracked-files") 2>/dev/null; then
+  report pass "gitleaks stdin over every tracked file" "no leak"
+else
+  report fail "gitleaks stdin over every tracked file" "a leak or an error"
+fi
+
+echo "$failed of $total cases failed. The throwaway repositories are in $work"
+if [ "$failed" -ne 0 ]; then
+  exit 1
+fi
