@@ -1,0 +1,58 @@
+#!/bin/sh
+# Scans the staged changes for secrets and blocks the commit when it finds one
+# (plan.md section 7). Turn it on once per clone:
+#   git config core.hooksPath .githooks
+#
+# The hook catches an accident. Its known limits:
+# - It does not run for --no-verify, a changed core.hooksPath, a rebase,
+#   "git am" or a merge made on GitHub.
+# - It does not read commit messages.
+# - It sees only the pointer of a file that Git LFS stores.
+# - It misses a secret in text that is not UTF-8, in compressed or encoded
+#   content, and in a format that gitleaks has no rule for.
+# GitHub push protection is the second line.
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks is not installed, so the commit is blocked." >&2
+  echo "pre-commit: install gitleaks, then commit again." >&2
+  exit 1
+fi
+
+# No variable, config file, ignore file or "gitleaks:allow" comment may switch
+# a rule off.
+unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
+
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+
+for file in .gitleaks.toml .gitleaksignore; do
+  if [ -e "$file" ] || git diff --cached --name-only --diff-filter=d | grep -qxF "$file"; then
+    echo "pre-commit: $file can switch off the secret scan, so the commit is blocked." >&2
+    echo "pre-commit: remove $file, then commit again." >&2
+    exit 1
+  fi
+done
+
+# Scan 1 reads the staged changes as plain text, so a git attribute, a colour
+# setting or a diff driver does not hide content from it.
+staged=$(mktemp) || exit 1
+trap 'rm -f "$staged"' EXIT
+trap 'exit 1' HUP INT TERM
+
+if ! git diff --cached --text --no-color --no-textconv --no-ext-diff -U0 >"$staged"; then
+  echo "pre-commit: git could not list the staged changes, so the commit is blocked." >&2
+  exit 1
+fi
+
+found=0
+gitleaks stdin --redact --no-banner --verbose --ignore-gitleaks-allow <"$staged" || found=1
+
+# Scan 2 lets gitleaks read the staged diff itself. It covers a token that
+# scan 1 can miss at a read boundary in a very large diff.
+gitleaks git --pre-commit --staged --redact --no-banner --verbose --ignore-gitleaks-allow || found=1
+
+if [ "$found" -ne 0 ]; then
+  echo "pre-commit: the staged changes hold a secret, so the commit is blocked." >&2
+  echo "pre-commit: a finding with no file name counts lines of 'git diff --cached --text -U0'." >&2
+  exit 1
+fi

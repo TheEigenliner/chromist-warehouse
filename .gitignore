@@ -1,0 +1,26 @@
+# Private working notes.
+.scratch/
+
+# Secrets and local settings.
+.env
+.env.*
+!.env.example
+.envrc
+.dev.vars
+.dev.vars.*
+*.pem
+*.key
+*.p12
+*.pfx
+secrets.json
+.claude/settings.local.json
+CLAUDE.local.md
+
+# Local tool folders.
+.wrangler/
+.venv/
+node_modules/
+__pycache__/
+
+# Operating system files.
+.DS_Store
