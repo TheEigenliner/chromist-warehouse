@@ -49,7 +49,7 @@ empty_repo() {
   git -C "$repo" config user.name test
   git -C "$repo" config user.email test@example.invalid
   mkdir "$repo/.githooks" || exit 1
-  for file in pre-commit gitleaks.toml check-config.sh; do
+  for file in pre-commit gitleaks.toml check-config.sh scan-text.sh; do
     cp "$hooks/$file" "$repo/.githooks/$file" || exit 1
   done
   git -C "$repo" config core.hooksPath .githooks
@@ -130,6 +130,94 @@ change_config() {
 add_rule_line() {
   awk -v id="id = \"$1\"" -v line="$2" '{ print } $0 == id { print line }' \
     "$hooks/gitleaks.toml" >"$repo/.githooks/gitleaks.toml" || exit 1
+}
+
+# fill <count>: that many x characters on one line, with no newline.
+fill() {
+  if [ "$1" -gt 0 ]; then
+    head -c "$1" /dev/zero | tr '\0' x
+  fi
+}
+
+# clean_lines <count>: that many lines of 100 bytes with no secret.
+clean_lines() {
+  awk -v n="$1" 'BEGIN { for (i = 1; i <= n; i++) printf "clean line %088d\n", i }'
+}
+
+# write_boundary_file <path> <lines|one-line> <cut> <pad> <secret text>:
+# writes a large file with the secret text a little before the byte <cut>.
+# A larger pad moves the secret text forward by the same count of bytes.
+write_boundary_file() {
+  case $2 in
+    lines)
+      {
+        clean_lines $((($3 - 5000) / 101))
+        fill "$4"
+        echo
+        printf '%s\n' "$5"
+        clean_lines 1400
+      } >"$1"
+      ;;
+    one-line)
+      {
+        fill $(($3 - 5000))
+        fill "$4"
+        printf ' %s ' "$5"
+        fill 135000
+        echo
+      } >"$1"
+      ;;
+  esac
+}
+
+# staged_text <repository>: the text that scan 1 of the hook reads. The
+# options are the options of the hook.
+staged_text() {
+  git -C "$1" diff --cached --text --no-color --no-textconv --no-ext-diff -U0
+}
+
+# boundary_case <label> <file name> <lines|one-line> <cut> <secret text>
+#   <needle> <before> <miss|any>
+# Stages a large file, so that <before> bytes of the needle sit before the
+# byte <cut> of the staged text. Then it expects a blocked commit.
+# With "miss" the case first proves its own offset: gitleaks reads the same
+# text with no preparation and must miss the secret. When gitleaks finds it
+# there, gitleaks has changed, and the case would prove nothing.
+boundary_case() {
+  label=$1
+  name=$2
+  shape=$3
+  cut=$4
+  secret=$5
+  needle=$6
+  want_at=$(($4 - $7))
+  raw=$8
+  new_repo
+  pad=0
+  for try in 1 2; do
+    write_boundary_file "$repo/$name" "$shape" "$cut" "$pad" "$secret"
+    git -C "$repo" add -- "$name"
+    staged_text "$repo" >"$work/staged-text"
+    at=$(LC_ALL=C grep -a -b -o -F -- "$needle" "$work/staged-text" | head -n 1 | cut -d: -f1)
+    if [ -z "$at" ]; then
+      report fail "$label" "the staged text does not hold the secret"
+      return
+    fi
+    pad=$((pad + want_at - at))
+    if [ "$pad" -lt 0 ]; then
+      report fail "$label" "the secret cannot move back to byte $want_at"
+      return
+    fi
+  done
+  if [ "$at" -ne "$want_at" ]; then
+    report fail "$label" "the secret is at byte $at and not at byte $want_at"
+  elif [ "$raw" = miss ] &&
+    ! gitleaks stdin --config "$hooks/gitleaks.toml" --ignore-gitleaks-allow --redact --no-banner \
+      <"$work/staged-text" >/dev/null 2>&1; then
+    report fail "$label" "gitleaks finds the secret with no preparation, so the cut or the skip has moved"
+  else
+    expect blocked "$label" "$repo"
+  fi
 }
 
 # with_path <PATH> <command>: runs the command with another PATH.
@@ -407,10 +495,71 @@ else
   report fail "the config check passes the tracked config and prints nothing" "it failed or it printed text"
 fi
 
+# new_repo has a loop variable of its own, so this one has another name.
+for shared in check-config.sh scan-text.sh; do
+  new_repo
+  rm -f "$repo/.githooks/$shared"
+  plant "$repo" hello.txt "hello"
+  expect blocked "the shared file $shared is missing" "$repo"
+done
+
+# --- The read boundary of scan 1. gitleaks cuts the text of "gitleaks stdin"
+# near byte 125,000 when the text has no empty line, and it misses a secret
+# on the cut. Scan 2 skips each file name below, so only scan 1 can block.
+# The token stands alone here. With a word such as "token" before it, a
+# general rule of gitleaks also matches the first half of a cut token.
+
+boundary_case "a default-rule token on the read boundary, in package-lock.json" \
+  package-lock.json lines 125000 "$token" "$token" 20 miss
+
+boundary_case "a Postgres URL with a password on the read boundary, in poetry.lock" \
+  poetry.lock lines 125000 "DATABASE_URL=postgres${sep}${with_password}" "postgres${sep}" 18 miss
+
+boundary_case "a token on the read boundary inside one line of 255 KB, in pnpm-lock.yaml" \
+  pnpm-lock.yaml one-line 125000 "$token" "$token" 20 miss
+
+# The preparation makes cuts of its own. A secret on one of them must still
+# be found. gitleaks alone finds these, so they prove no offset.
+for cut in 64000 80000 128000 144000; do
+  boundary_case "a token on a cut of the preparation, at byte $cut" \
+    package-lock.json lines "$cut" "$token" "$token" 20 any
+done
+
+# gitleaks skips a whole input when it holds the marker of a binary format at
+# a fixed place: the first bytes, byte 128, byte 257 or byte 32,769. So a
+# marker in the staged text must not hide a token from scan 1.
+marked() {
+  printf '%s\n%s' "$1" "$token"
+}
+
+boundary_case "a token after a marker at byte 128 of the staged text, in go.sum" \
+  go.sum lines 128 "$(marked DICM)" DICM 0 miss
+
+boundary_case "a token after a marker at byte 257 of the staged text, in package-lock.json" \
+  package-lock.json lines 257 "$(marked ustar)" ustar 0 miss
+
+boundary_case "a token after a marker at byte 32,769 of the staged text, in package-lock.json" \
+  package-lock.json lines 32769 "$(marked CD001)" CD001 0 miss
+
+# This marker is at the first byte of a piece of the preparation. The token
+# is 36,000 bytes later, so no other piece holds it. gitleaks alone finds it.
+boundary_case "a token in a piece of the preparation that starts with a marker" \
+  package-lock.json lines 64000 "MZ
+$(clean_lines 360)
+$token" MZ 0 any
+
 new_repo
-rm -f "$repo/.githooks/check-config.sh"
-plant "$repo" hello.txt "hello"
-expect blocked "the shared file check-config.sh is missing" "$repo"
+clean_lines 3000 >"$repo/big.txt"
+git -C "$repo" add big.txt
+expect passes "a clean commit of 300 KB" "$repo"
+
+new_repo
+{
+  fill 300000
+  echo
+} >"$repo/package-lock.json"
+git -C "$repo" add package-lock.json
+expect passes "a clean commit with one line of 300 KB" "$repo"
 
 # --- Each scan alone. This gitleaks does nothing for one scan and is the real
 # gitleaks for the other, so the scan that is left must hold the tracked
@@ -480,10 +629,13 @@ new_repo
 plant "$repo" hello.txt "hello"
 with_path "$fake_bin:$real_path" expect blocked "mktemp fails" "$repo"
 
-# This mktemp makes the temporary file in a known folder and leaves a mark.
-# The fake gitleaks interrupts the hook while that file exists. It is the real
-# gitleaks for a stdin scan of one line, which is a canary scan of the config
-# check, so the hook reaches its own scans.
+# This mktemp makes each temporary file in a known folder and leaves a mark.
+# The fake gitleaks interrupts the shell that started it while those files
+# exist. For scan 1 it also interrupts the shell above that one, because a
+# subshell of scan-text.sh starts gitleaks. So the case interrupts the shared
+# file in scan 1 and the hook in scan 2. It is the real gitleaks for a stdin
+# scan of one line, which is a canary scan of the config check, so the hook
+# reaches its own scans.
 temp_files=$(mktemp -d "$work/temp.XXXXXX") || exit 1
 real_mktemp=$(command -v mktemp)
 printf '#!/bin/sh\n: >"%s"\nexec "%s" "%s"\n' \
@@ -497,7 +649,12 @@ if [ "$1" = stdin ]; then
     exit
   fi
 fi
-kill -TERM "$PPID"
+if [ "$1" = stdin ]; then
+  above=$(ps -o ppid= -p "$PPID")
+  kill -TERM "$PPID" $((above))
+else
+  kill -TERM "$PPID"
+fi
 exit 0
 FAKE
 chmod +x "$fake_bin/gitleaks"

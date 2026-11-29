@@ -7,6 +7,14 @@
 # config, .githooks/gitleaks.toml:
 # - a Postgres URL with a password;
 # - a Turnstile secret key.
+# The hook runs two scans, and either one can block the commit:
+# - Scan 1 reads the staged changes as plain text, for every file name. The
+#   shared file .githooks/scan-text.sh gives that text to gitleaks in pieces
+#   that share 16,000 bytes. So a token of that length or shorter never sits
+#   on a read boundary of gitleaks, and the marker of a binary format in the
+#   text does not make gitleaks skip the scan.
+# - Scan 2 lets gitleaks read the staged diff itself.
+#
 # The tracked config may only add rules. Before the hook scans, the shared
 # file .githooks/check-config.sh proves the config, and the hook blocks the
 # commit when the config fails:
@@ -25,9 +33,10 @@
 # - It sees only the pointer of a file that Git LFS stores.
 # - It misses a secret in text that is not UTF-8, in compressed or encoded
 #   content, and in a format that no rule covers.
-# - The default rules of gitleaks carry their own allowlist. It makes scan 2
-#   skip some file names, such as package-lock.json, so only scan 1 reads
-#   those files.
+# - A token that is longer than 16,000 bytes can sit on a cut of scan 1.
+#   The default rules of gitleaks carry their own allowlist, which makes
+#   scan 2 skip some file names, such as package-lock.json. So in those files
+#   no scan is sure to find such a token.
 # - The canary scan proves three strings and no more. A rule that is made
 #   narrower can still find its canary, and a config change that weakens
 #   another default rule still passes the config check. A change to the
@@ -56,20 +65,25 @@ for file in .gitleaks.toml .gitleaksignore; do
   fi
 done
 
-# The config check is a shared file of this folder, check-config.sh. It
-# prints the reason when the config fails.
+# The hook needs both shared files of this folder.
+for file in check-config.sh scan-text.sh; do
+  if [ ! -f ".githooks/$file" ]; then
+    echo "pre-commit: .githooks/$file is missing, so the commit is blocked." >&2
+    exit 1
+  fi
+done
+
+# The config check prints the reason when the config fails.
 config=.githooks/gitleaks.toml
-if [ ! -f .githooks/check-config.sh ]; then
-  echo "pre-commit: .githooks/check-config.sh is missing, so the commit is blocked." >&2
-  exit 1
-fi
 if ! sh .githooks/check-config.sh pre-commit "$config"; then
   echo "pre-commit: the scan config did not pass its check, so the commit is blocked." >&2
   exit 1
 fi
 
 # Scan 1 reads the staged changes as plain text, so a git attribute, a colour
-# setting or a diff driver does not hide content from it.
+# setting or a diff driver does not hide content from it. scan-text.sh gives
+# the text to gitleaks in pieces, so gitleaks reads all of it and no token
+# sits on a read boundary.
 staged=$(mktemp) || exit 1
 trap 'rm -f "$staged"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -80,14 +94,14 @@ if ! git diff --cached --text --no-color --no-textconv --no-ext-diff -U0 >"$stag
 fi
 
 found=0
-gitleaks stdin --config "$config" --redact --no-banner --verbose --ignore-gitleaks-allow <"$staged" || found=1
+sh .githooks/scan-text.sh pre-commit "$config" "$staged" || found=1
 
-# Scan 2 lets gitleaks read the staged diff itself. It covers a token that
-# scan 1 can miss at a read boundary in a very large diff.
+# Scan 2 lets gitleaks read the staged diff itself. It is the second net, and
+# its findings name the file and the line.
 gitleaks git --pre-commit --staged --config "$config" --redact --no-banner --verbose --ignore-gitleaks-allow || found=1
 
 if [ "$found" -ne 0 ]; then
   echo "pre-commit: the staged changes hold a secret, so the commit is blocked." >&2
-  echo "pre-commit: a finding with no file name counts lines of 'git diff --cached --text -U0'." >&2
+  echo "pre-commit: the text of scan 1 is 'git diff --cached --text --no-color --no-textconv --no-ext-diff -U0'." >&2
   exit 1
 fi
