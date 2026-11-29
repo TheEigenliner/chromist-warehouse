@@ -8,6 +8,8 @@ Amended by the owner on 2026-11-29, after the review of the first guard ticket: 
 
 Amended by the owner on 2026-11-29, after the review of the canary scan and the read boundary: the marker of a binary format in the text of scan 1 (sections 5 and 6), and what the canary scan proves (section 8).
 
+Amended by the owner on 2026-11-29, after the review of the `pre-push` hook: what the hook does beyond its first description (sections 5 and 6).
+
 The slice has two parts, in this order. Part 1 is the guard work. Part 2 is the accounts. No key exists before part 1 passes its review.
 
 ## 1. Observable result
@@ -75,6 +77,13 @@ The secret scan gains rules for the two formats. A second hook scans every commi
 - **A `pre-push` hook (owner, 2026-11-29).** A tracked hook in `.githooks/` scans the commits that a push would add to the remote. For a new branch these are the commits that no remote-tracking ref holds. It scans their messages too. It covers a commit made with `--no-verify`, by a rebase or by `git am`.
 - **Two scans in the `pre-push` hook.** A probe on 2026-11-29 showed three gaps in `gitleaks git`: it skips some file names, such as `package-lock.json`; it misses a secret that only a merge commit brings in; it does not read commit messages. So scan 1 writes the pushed commits as plain text, messages and patches together and each merge commit against each parent, and reads that text with `gitleaks stdin`. Scan 2 is `gitleaks git` over the same commits, as the second net that the `pre-commit` hook already keeps. The hook blocks the push when either scan finds a leak.
 - **The `pre-push` hook fails closed.** It blocks the push when gitleaks is missing, when the config fails the check above, or when git cannot list the commits. It ignores `gitleaks:allow` comments and the `GITLEAKS_CONFIG` variables. A push that only deletes a ref passes.
+- **What the review of the `pre-push` hook added (owner, 2026-11-29).** The hook does six things that the three points above do not name. The review of its ticket proved the gaps of points 5 and 6 with real pushes.
+  1. **Tag objects.** A tag with a message is an object of its own, and a push sends it. The text of scan 1 also holds each pushed tag object, so a secret in the message of a tag blocks the push.
+  2. **The root files.** A `.gitleaks.toml` or a `.gitleaksignore` file at the repository root blocks the push, as it blocks a commit.
+  3. **A ref that is not a commit.** Git lists no commit for a ref that points to a file or a folder, so such a ref would pass with no scan. The hook blocks it. A tag that points to a file can therefore not be pushed.
+  4. **The message of a finding.** For a finding of scan 1 the hook names the commit or the tag object that holds it. It does not print the secret.
+  5. **Settings that hide content.** A setting of the clone does not hide content from scan 1. The review found three such settings: `log.diffMerges=off` hid the patch of a merge commit, `i18n.logOutputEncoding` hid a commit message, and `log.showRoot=false` hid the patch of a commit with no parent. A replace ref also hid a commit: git read the replacement, and the push sent the original. Scan 1 now reads the real objects, with each of these settings.
+  6. **The push URL.** The remote-tracking refs show what the fetch URL of a remote holds. The hook uses them only when the push goes to that URL. A push to another URL scans more commits and never fewer.
 - **The `pre-commit` hook.** Both of its scans receive the tracked config. Its comment lists the new cover and the limits that remain.
 - **Tests are tracked.** One script runs every case of section 6 through real git commands and prints pass or fail for each case. It builds every token-shaped string at runtime, so no such string enters a tracked file. It is a build guard.
 - **The real-secret check (new in this spec).** A small tracked script reads one secret from standard input, runs the scan with the tracked config and prints only "blocked" or "not blocked". The owner runs it in the owner's own terminal, once for each real secret, and reports the result. No agent runs it on a real secret.
@@ -134,6 +143,15 @@ A good test here runs the real hook through a real git command and checks only w
 | Push: a tag that points to a commit with a secret | Blocked |
 | Push: gitleaks is missing, or the tracked config is missing or fails the canary scan | Blocked |
 | Push: a token on the read boundary of scan 1 | Blocked |
+| Push: a secret in the message of a tag only | Blocked |
+| Push: a root config file or a root ignore file of gitleaks is present | Blocked |
+| Push: a tag that points to a file and not to a commit | Blocked |
+| Push: a secret that only a merge commit brings in, with `log.diffMerges=off` | Blocked |
+| Push: a secret in a commit message only, with `i18n.logOutputEncoding` set | Blocked |
+| Push: a secret in a commit with no parent, with `log.showRoot=false` | Blocked |
+| Push: a secret in a commit behind a replace ref | Blocked |
+| Push: a secret in a commit that only the fetch URL of the remote holds, when the push goes to another URL | Blocked |
+| Push: the message of a blocked push | Names the commit of the finding and does not print the secret |
 | Push: clean commits, on an existing branch and on a new branch | Passes |
 | Push: the deletion of a remote branch | Passes |
 | The repository: `gitleaks git` over the history and `gitleaks stdin` over every tracked file, each with the tracked config | No leak |
