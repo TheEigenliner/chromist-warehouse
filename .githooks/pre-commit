@@ -15,7 +15,7 @@
 #   config: the shape of a Claude API key, which a default rule covers, a
 #   Postgres URL with a password and the shape of a Turnstile secret key. So a
 #   config with the default rules off, or with one of these rules replaced or
-#   made narrower, blocks the commit.
+#   made too narrow for its canary, blocks the commit.
 #
 # The hook catches an accident. Its known limits:
 # - It does not run for --no-verify, a changed core.hooksPath, a rebase, a
@@ -28,9 +28,10 @@
 # - The default rules of gitleaks carry their own allowlist. It makes scan 2
 #   skip some file names, such as package-lock.json, so only scan 1 reads
 #   those files.
-# - The canary scan proves three formats and no more. A config change that
-#   weakens another default rule still passes the config check. A change to
-#   the config needs the owner's review.
+# - The canary scan proves three strings and no more. A rule that is made
+#   narrower can still find its canary, and a config change that weakens
+#   another default rule still passes the config check. A change to the
+#   config needs the owner's review.
 # GitHub push protection is the second line.
 # The tests are in .githooks/test-hooks.sh.
 

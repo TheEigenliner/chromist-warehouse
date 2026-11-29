@@ -18,11 +18,13 @@
 # - a Postgres URL with a password;
 # - a string with the shape of a Turnstile secret key.
 # The canary scan fails a config that leaves the default rules off, and a
-# config that replaces one of the three rules or makes it narrower.
+# config that replaces one of the three rules or makes it too narrow for its
+# canary.
 #
-# Its limit: the canary scan proves three formats and no more. A change that
-# weakens another default rule still passes both checks. A change to the
-# config needs the owner's review.
+# Its limit: the canary scan proves three strings and no more. A rule that is
+# made narrower can still find its canary, and a change that weakens another
+# default rule passes both checks. A change to the config needs the owner's
+# review.
 
 name=$1
 config=$2
@@ -52,8 +54,8 @@ esac
 
 # Each canary is built here from pieces. No tracked file holds a string in
 # token shape, because the scan has no allow path.
-# Each canary has the shape that is hardest for its rule, so a rule that is
-# made narrower misses it:
+# Each canary has a shape that is hard for its rule, so that more of the
+# ways to make a rule narrower miss it:
 # - the Postgres URL has an upper-case scheme, a driver suffix with an
 #   underscore, an empty user name and a password of six characters with a
 #   quote;
