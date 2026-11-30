@@ -1052,6 +1052,51 @@ clean_commit one.txt
 echo x >"$repo/.gitleaksignore"
 expect_push blocked "push: a root ignore file is present" origin main
 
+# --- A root file in a pushed commit. A later scan from a checkout of such a
+# commit would read the file. Each commit below is clean, and the work tree
+# holds no root file at the push. So only the check of the pushed commits can
+# block the push.
+
+# The file leaves the work tree, and the commit still holds it.
+push_repo
+commit_past_hook "$repo" .gitleaksignore "x"
+rm -f "$repo/.gitleaksignore"
+expect_push blocked "push: a commit holds a root ignore file, and the work tree does not" origin main
+
+# A later commit removes the file, so the last commit of the push does not
+# hold it. The message must name the file and the commit that holds it.
+push_repo
+commit_past_hook "$repo" .gitleaksignore "x"
+commit=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" rm -q .gitleaksignore
+git -C "$repo" commit -q --no-verify -m "remove the file" || exit 1
+message=$( (cd "$repo" && git push -q origin main) 2>&1 </dev/null)
+if printf '%s\n' "$message" | grep -F "$commit" | grep -qF '.gitleaksignore'; then
+  report pass "push: the message names the root file and the commit that holds it" "named"
+else
+  report fail "push: the message names the root file and the commit that holds it" "not named"
+fi
+expect_push blocked "push: a commit holds a root ignore file, and a later commit removes it" origin main
+
+# Both parents of this merge commit are clean. Only the merge commit holds
+# the file.
+push_repo
+git -C "$repo" checkout -q -b side
+clean_commit side.txt
+git -C "$repo" checkout -q main
+clean_commit main.txt
+git -C "$repo" merge -q --no-ff --no-commit side >/dev/null 2>&1 || exit 1
+plant "$repo" .gitleaks.toml "$allow_all"
+git -C "$repo" commit -q --no-verify -m "merge side" || exit 1
+rm -f "$repo/.gitleaks.toml"
+expect_push blocked "push: only a merge commit holds a root config file, and the work tree does not" origin main
+
+# The ban is on the top folder only.
+push_repo
+plant "$repo" sub/.gitleaks.toml "$allow_all"
+commit_past_hook "$repo" sub/.gitleaksignore "x"
+expect_push passes "push: a commit holds both file names in a subfolder" origin main
+
 # --- A linked worktree, at push time.
 
 push_repo

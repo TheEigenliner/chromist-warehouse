@@ -33,12 +33,16 @@
 #
 # The hook fails closed. It blocks the push in each of these cases:
 # - gitleaks is missing, or a shared file of this folder is missing.
-# - A .gitleaks.toml or a .gitleaksignore file is in the top folder.
+# - A .gitleaks.toml or a .gitleaksignore file is in the top folder of the
+#   work tree, or in the top folder of a commit of the push. The hooks block
+#   while such a file is in the work tree, so their scans do not read it. A
+#   later scan from a checkout of that commit would read it.
 # - The shared file .githooks/check-config.sh fails the tracked config. That
 #   is the check of pre-commit, with the canary scan.
 # - The hook cannot read a line that git gave it, or a ref of the push does
 #   not point to a commit.
-# - git cannot read a tag or cannot list the commits, or mktemp fails.
+# - git cannot read a tag, cannot list the commits or cannot read the top
+#   folder of a commit, or mktemp fails.
 #
 # The hook catches an accident. Its known limits:
 # - "git push --no-verify" skips this hook, and a changed core.hooksPath skips
@@ -111,7 +115,8 @@ if ! sh .githooks/check-config.sh pre-push "$config" </dev/null; then
 fi
 
 # Two temporary files: the text of scan 1, and a buffer. The buffer holds one
-# tag object at a time, and later the findings that scan 1 prints.
+# tag object at a time, then the list of the commits of the push, and later
+# the findings that scan 1 prints.
 text=$(mktemp) || block "mktemp failed"
 trap 'rm -f "$text"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -194,6 +199,22 @@ esac
 # The commits of the push, as revision options of "git log". Every word is an
 # object id or one of the two options, so the list is safe with no quotes.
 range="${include# } --not$exclude$tracking"
+
+# A commit of the push can hold one of the two root files when the work tree
+# does not. So the hook reads the top folder of each commit of the push. The
+# loop reads the list on file descriptor 3, as the loop above does.
+if ! git rev-list $range >"$buffer"; then
+  block "git cannot list the commits of the push"
+fi
+while read -r commit <&3; do
+  held=$(git ls-tree --full-tree --name-only "$commit" -- .gitleaks.toml .gitleaksignore) ||
+    block "git cannot read the top folder of the commit $commit"
+  if [ -n "$held" ]; then
+    # With both files, git gives two lines. The echo joins them.
+    block "the commit $commit holds $(echo $held | sed 's/ / and /'), which can switch off the secret scan" \
+      "the file is in a local commit. Do not push with --no-verify."
+  fi
+done 3<"$buffer"
 
 # Scan 1 reads the commits as plain text, so a git attribute, a colour
 # setting or a diff driver does not hide content from it. Three options
