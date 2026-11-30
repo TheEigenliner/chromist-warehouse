@@ -6,9 +6,10 @@
 # the [extend] table load another config file, as a word in any place. So
 # this comment does not hold that word, and no rule below can use it. They
 # also refuse an escape that can spell a character (a backslash before "u",
-# "U" or "x") and a byte outside ASCII. A quoted key could spell an allow
-# list with one of them. Before every scan they also prove this file with a
-# canary scan (check-config.sh): gitleaks must find a Claude API key, which a
+# "U" or "x") and a byte that is not printable ASCII, a tab or a newline. A
+# quoted key could spell an allow list with such an escape or with a letter
+# outside ASCII. Before every scan they also prove this file with a canary
+# scan (check-config.sh): gitleaks must find a Claude API key, which a
 # default rule covers, and one string for each rule below.
 #
 # A limit that stays. The default rules of gitleaks bring an allow list of
