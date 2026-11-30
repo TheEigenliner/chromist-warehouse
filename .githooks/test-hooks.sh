@@ -1182,6 +1182,22 @@ for name in .GitLeaksIgnore .GITLEAKS.TOML; do
   expect_push blocked "push: a commit holds the root file $name, in another letter case" origin main
 done
 
+# Two letters outside ASCII are a letter case of an ASCII letter: U+017F, the
+# long s, of "s", and U+212A, the Kelvin sign, of "k". Such a disk reads them
+# so too. $long_s is from the cases of the config; the Kelvin sign is built
+# here from its three bytes.
+kelvin=$(printf '\342\204\252')
+
+push_repo
+commit_past_hook "$repo" ".gitleak${long_s}.toml" "x"
+rm -f "$repo/.gitleak${long_s}.toml"
+expect_push blocked "push: a commit holds the root config file, with the letter U+017F in its name" origin main
+
+push_repo
+commit_past_hook "$repo" ".gitlea${kelvin}signore" "x"
+rm -f "$repo/.gitlea${kelvin}signore"
+expect_push blocked "push: a commit holds the root ignore file, with the letter U+212A in its name" origin main
+
 # The ban is on the top folder only.
 push_repo
 plant "$repo" sub/.gitleaks.toml "$allow_all"

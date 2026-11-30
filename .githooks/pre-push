@@ -37,7 +37,8 @@
 #   work tree, or in the top folder of a commit of the push. The hooks block
 #   while such a file is in the work tree, so their scans do not read it. A
 #   later scan from a checkout of that commit would read it. In a commit, the
-#   hook finds each name in any letter case.
+#   hook finds each name in any letter case, also with the long s or the
+#   Kelvin sign in it.
 # - The shared file .githooks/check-config.sh fails the tracked config. That
 #   is the check of pre-commit, with the canary scan.
 # - The hook cannot read a line that git gave it, or a ref of the push does
@@ -208,16 +209,26 @@ if ! git rev-list $range >"$buffer"; then
   block "git cannot list the commits of the push"
 fi
 # The match is on the name in any letter case, because a checkout on a disk
-# that ignores letter case gives gitleaks such a file.
+# that ignores letter case gives gitleaks such a file. Two letters outside
+# ASCII are a letter case of an ASCII letter, and such a disk reads them so:
+# U+017F, the long s, of "s", and U+212A, the Kelvin sign, of "k". Each is
+# built here from its bytes, and sed changes it to its ASCII letter before the
+# match. So the message gives such a name in its ASCII spelling.
+# With core.quotePath off, git prints the bytes of such a name as they are.
+long_s=$(printf '\305\277')
+kelvin=$(printf '\342\204\252')
 while read -r commit <&3; do
-  top=$(git ls-tree --full-tree --name-only "$commit") ||
+  top=$(git -c core.quotePath=false ls-tree --full-tree --name-only "$commit") ||
     block "git cannot read the top folder of the commit $commit"
+  top=$(printf '%s\n' "$top" | LC_ALL=C sed -e "s/$long_s/s/g" -e "s/$kelvin/k/g") ||
+    block "the hook cannot read the names in the top folder of the commit $commit"
   held=$(printf '%s\n' "$top" | LC_ALL=C grep -ixF -e .gitleaks.toml -e .gitleaksignore)
   case $? in
     1) ;;
     0)
-      # With both files, grep gives two lines. The echo joins them.
-      block "the commit $commit holds $(echo $held | sed 's/ / and /'), which can switch off the secret scan" \
+      # With more than one file, grep gives a line for each. The echo joins
+      # them.
+      block "the commit $commit holds $(echo $held | sed 's/ / and /g'), which can switch off the secret scan" \
         "the file is in a local commit. Do not push with --no-verify."
       ;;
     *) block "the hook cannot search the top folder of the commit $commit" ;;
