@@ -40,14 +40,19 @@
 # - a string with the shape of a Claude API key, which a default rule covers;
 # - a Postgres URL with a password;
 # - a string with the shape of a Turnstile secret key.
-# The canary scan fails a config that leaves the default rules off, and a
-# config that replaces one of the three rules or makes it too narrow for its
-# canary.
+# The canary scan fails a config in which no rule finds one of the three
+# strings: a config that leaves the default rules off and has no rule of its
+# own for the Claude canary, and a config that makes one of the three rules
+# too narrow for its canary.
 #
-# Its limit: the canary scan proves three strings and no more. A rule that is
-# made narrower can still find its canary, and a change that weakens another
-# default rule passes both checks. A change to the config needs the owner's
-# review.
+# Its limit: the canary scan proves three strings and no more.
+# - A rule that is made narrower can still find its canary.
+# - A config can leave the default rules off and still pass, when a rule of
+#   its own finds the Claude canary.
+# - A rule of the config with the id of another default rule replaces that
+#   rule, and a higher entropy value makes a rule narrower. The canary scan
+#   sees neither.
+# A change to the config needs the owner's review.
 
 name=$1
 config=$2
