@@ -20,6 +20,12 @@
 # spell no letter. So the check refuses all three forms, in any place of the
 # file. The rules of the config use none of them.
 #
+# The bytes. gitleaks makes each key lower-case and compares it with no
+# regard to letter case. So a letter outside ASCII can spell an ASCII letter
+# with no escape: U+0130, a capital I with a dot, reads as "i", and U+017F,
+# the long s, reads as "s". So the check refuses every byte that is not
+# printable ASCII, a tab or a newline. The config is plain ASCII.
+#
 # The canary scan. The text check cannot see whether a rule still works. So
 # gitleaks scans three canary strings with the config, each one on its own,
 # and it must find all three:
@@ -67,6 +73,14 @@ case $? in
   1) ;;
   0) fail "holds an escape that can spell a character, a backslash before u, U or x" ;;
   *) fail "cannot be read" ;;
+esac
+
+# A letter outside ASCII can spell such a key too. tr removes each byte that
+# the config may hold: a tab, a newline and printable ASCII. No byte may stay.
+other=$(LC_ALL=C tr -d '\11\12\40-\176' <"$config" | wc -c) || fail "cannot be read"
+case $((other)) in
+  0) ;;
+  *) fail "holds a byte outside ASCII, which can spell a letter of a key" ;;
 esac
 
 # Each canary is built here from pieces. No tracked file holds a string in

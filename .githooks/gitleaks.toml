@@ -3,10 +3,11 @@
 #
 # This file only adds rules. The hooks refuse it when it names an allow path
 # or a disabled rule, also in a comment. They also refuse it when it holds an
-# escape that can spell a character: a backslash before "u", "U" or "x". A
-# quoted key could spell an allow path with one. Before every scan they also
-# prove it with a canary scan (check-config.sh): gitleaks must find a Claude
-# API key, which a default rule covers, and one string for each rule below.
+# escape that can spell a character (a backslash before "u", "U" or "x"), or
+# a byte outside ASCII. A quoted key could spell an allow path with one of
+# them. Before every scan they also prove it with a canary scan
+# (check-config.sh): gitleaks must find a Claude API key, which a default
+# rule covers, and one string for each rule below.
 #
 # A limit that stays. The default rules of gitleaks bring an allow list of
 # their own, for file names and for values. It stays in force, also for the

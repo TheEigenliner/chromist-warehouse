@@ -615,46 +615,58 @@ new_repo
 printf '[[rules]\nid =\n' >"$repo/.githooks/gitleaks.toml"
 expect_config_block "the tracked config is one that gitleaks refuses" refused
 
-# --- An escape in the config. TOML reads an escape inside a quoted key, so a
-# key can spell "allowlist" or "disabledRules" with no such word in the file.
-# gitleaks accepts each config below, and it still finds the three canary
-# strings. So only the ban on the escapes can block the commit.
-# Each escape is built here from pieces: $esc is one backslash. It reaches
-# printf as an argument, because a printf can read an escape in its format.
+# --- A key that the words of the text check do not show. gitleaks accepts
+# each config below, and it still finds the three canary strings. So only the
+# ban of its case can block the commit.
 
-esc='\'
-
-# expect_escape_block <label>: the tracked config of $repo spells a key with
-# an escape. The case first proves that the escape works: with this config,
-# gitleaks must miss the default-rule token. When gitleaks finds the token,
-# its TOML reader has changed, and the case would prove nothing.
-expect_escape_block() {
-  if ! printf '%s\n' "$token" |
-    gitleaks stdin --config "$repo/.githooks/gitleaks.toml" --ignore-gitleaks-allow --redact --no-banner >/dev/null 2>&1; then
-    report fail "$1" "gitleaks finds the token or refuses the config, so the escape spells no key"
-    return
-  fi
-  expect_config_block "$1" "" escape
+# add_allow_table <key>: adds a table with that key to the tracked config of
+# $repo. The table allows the prefix of the default-rule token.
+add_allow_table() {
+  printf '\n[%s]\nregexes = [%s]\n' "$1" "'''ghp_'''" >>"$repo/.githooks/gitleaks.toml"
 }
 
-# Of the escapes that can spell any character, gitleaks 8.30.1 reads two in a
-# key: a "u" with four digits and a "U" with eight.
-for form in u00 U000000; do
-  # The escape spells the first letter of the key, "a". The table allows the
-  # prefix of the default-rule token.
-  new_repo
-  printf '\n["%s%s61llowlist"]\nregexes = [%s]\n' "$esc" "$form" "'''ghp_'''" >>"$repo/.githooks/gitleaks.toml"
-  expect_escape_block "a table key spells an allowlist with the escape $esc${form%%0*}"
-
-  # The escape spells the first letter of the key, "d". The line sits in the
-  # [extend] table, directly after the default rules line.
-  new_repo
+# add_extend_line <line>: adds one line to the [extend] table of the tracked
+# config of $repo, directly after the default rules line.
+add_extend_line() {
   {
     sed '/^useDefault = true$/q' "$hooks/gitleaks.toml"
-    printf '"%s%s64isabledRules" = ["github-pat"]\n' "$esc" "$form"
+    printf '%s\n' "$1"
     sed '1,/^useDefault = true$/d' "$hooks/gitleaks.toml"
   } >"$repo/.githooks/gitleaks.toml"
-  expect_escape_block "a key spells the disabled rules with the escape $esc${form%%0*}"
+}
+
+# expect_hidden_block <label> <reason>: the tracked config of $repo holds an
+# allow path or a disabled rule that the words of the text check do not show.
+# The case first proves that: with this config, gitleaks must miss the
+# default-rule token. When gitleaks finds the token, gitleaks has changed, and
+# the case would prove nothing. The message of the blocked commit must hold
+# the reason.
+expect_hidden_block() {
+  if ! printf '%s\n' "$token" |
+    gitleaks stdin --config "$repo/.githooks/gitleaks.toml" --ignore-gitleaks-allow --redact --no-banner >/dev/null 2>&1; then
+    report fail "$1" "gitleaks finds the token or refuses the config, so the config hides no allow path"
+    return
+  fi
+  expect_config_block "$1" "" "$2"
+}
+
+# An escape in the config. TOML reads an escape inside a quoted key, so a key
+# can spell "allowlist" or "disabledRules" with no such word in the file.
+# Each escape is built here from pieces: $esc is one backslash. It reaches
+# printf as an argument, because a printf can read an escape in its format.
+esc='\'
+
+# Of the escapes that can spell any character, gitleaks 8.30.1 reads two in a
+# key: a "u" with four digits and a "U" with eight. Each escape below spells
+# the first letter of its key.
+for form in u00 U000000; do
+  new_repo
+  add_allow_table "\"${esc}${form}61llowlist\""
+  expect_hidden_block "a table key spells an allowlist with the escape $esc${form%%0*}" escape
+
+  new_repo
+  add_extend_line "\"${esc}${form}64isabledRules\" = [\"github-pat\"]"
+  expect_hidden_block "a key spells the disabled rules with the escape $esc${form%%0*}" escape
 done
 
 # gitleaks 8.30.1 refuses the "x" form in a key, but a later reader can accept
@@ -664,6 +676,35 @@ done
 new_repo
 sed '/^regex = /s/0x4A/0x4\\x41/' "$hooks/gitleaks.toml" >"$repo/.githooks/gitleaks.toml"
 expect_config_block "a pattern holds the escape ${esc}x" "" escape
+
+# A letter outside ASCII in the config. gitleaks makes each key lower-case
+# and compares it with no regard to letter case. So two letters outside ASCII
+# spell an ASCII letter with no escape: U+0130, a capital I with a dot, reads
+# as "i", and U+017F, the long s, reads as "s". Each letter is built here
+# from its two bytes.
+i_dot=$(printf '\304\260')
+long_s=$(printf '\305\277')
+
+new_repo
+add_allow_table "\"allowl${i_dot}st\""
+expect_hidden_block "a table key spells an allowlist with the letter U+0130" ASCII
+
+new_repo
+add_allow_table "\"allowli${long_s}t\""
+expect_hidden_block "a table key spells an allowlist with the letter U+017F" ASCII
+
+new_repo
+add_extend_line "\"d${i_dot}sabledRules\" = [\"github-pat\"]"
+expect_hidden_block "a key spells the disabled rules with the letter U+0130" ASCII
+
+new_repo
+add_extend_line "\"di${long_s}abledRules\" = [\"github-pat\"]"
+expect_hidden_block "a key spells the disabled rules with the letter U+017F" ASCII
+
+# The ban is on every byte outside ASCII, also in a comment.
+new_repo
+printf '# caf%s\n' "$(printf '\303\251')" >>"$repo/.githooks/gitleaks.toml"
+expect_config_block "a comment of the tracked config holds a letter outside ASCII" "" ASCII
 
 # The check itself, on the unchanged tracked config.
 new_repo
