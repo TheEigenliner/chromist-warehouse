@@ -13,11 +13,12 @@
 #
 # The escapes. TOML reads an escape inside a quoted key, so a key can spell
 # such a word with no such word in the file. The canary scan does not see
-# that, because the three canary strings still match. gitleaks 8.30.1 reads
-# two forms in a key: a backslash before "u" with four digits, and before "U"
-# with eight. So the check refuses every escape that can spell a character: a
-# backslash before "u", "U" or "x", in any place of the file. The rules of
-# the config use none of them.
+# that, because the three canary strings still match. Three forms of escape
+# can spell any character: a backslash before "u", "U" or "x". In a key,
+# gitleaks 8.30.1 reads the "u" form, with four digits, and the "U" form,
+# with eight. It refuses the "x" form. The other escapes that it reads there
+# spell no letter. So the check refuses all three forms, in any place of the
+# file. The rules of the config use none of them.
 #
 # The canary scan. The text check cannot see whether a rule still works. So
 # gitleaks scans three canary strings with the config, each one on its own,

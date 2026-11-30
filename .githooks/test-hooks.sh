@@ -619,7 +619,8 @@ expect_config_block "the tracked config is one that gitleaks refuses" refused
 # key can spell "allowlist" or "disabledRules" with no such word in the file.
 # gitleaks accepts each config below, and it still finds the three canary
 # strings. So only the ban on the escapes can block the commit.
-# Each escape is built here from pieces: $esc is one backslash.
+# Each escape is built here from pieces: $esc is one backslash. It reaches
+# printf as an argument, because a printf can read an escape in its format.
 
 esc='\'
 
@@ -636,8 +637,8 @@ expect_escape_block() {
   expect_config_block "$1" "" escape
 }
 
-# gitleaks 8.30.1 reads two forms of the escape in a key: a "u" with four
-# digits and a "U" with eight.
+# Of the escapes that can spell any character, gitleaks 8.30.1 reads two in a
+# key: a "u" with four digits and a "U" with eight.
 for form in u00 U000000; do
   # The escape spells the first letter of the key, "a". The table allows the
   # prefix of the default-rule token.
