@@ -95,13 +95,15 @@ expect() {
   fi
 }
 
-# expect_config_block <label> [refused]: stages a clean change in $repo,
-# commits it and expects the config check to block the commit. A config that
-# is present must be one that gitleaks accepts, so only the check of the hook
-# can be the cause; "refused" marks the one case where gitleaks must refuse
-# it. The message must name the config and must not blame the staged changes.
+# expect_config_block <label> [refused] [reason]: stages a clean change in
+# $repo, commits it and expects the config check to block the commit. A config
+# that is present must be one that gitleaks accepts, so only the check of the
+# hook can be the cause; "refused" marks the one case where gitleaks must
+# refuse it. The message must name the config and must not blame the staged
+# changes. With a reason, the message must also hold that word.
 expect_config_block() {
   label=$1
+  reason=$3
   tracked="$repo/.githooks/gitleaks.toml"
   if [ "$2" != refused ] && [ -e "$tracked" ] &&
     ! printf 'clean\n' | gitleaks stdin --config "$tracked" --no-banner >/dev/null 2>&1; then
@@ -113,6 +115,8 @@ expect_config_block() {
     report fail "$label" "expected blocked, got passes"
   elif ! printf '%s\n' "$message" | grep -qF '.githooks/gitleaks.toml'; then
     report fail "$label" "the message does not name the config"
+  elif [ -n "$reason" ] && ! printf '%s\n' "$message" | grep -qF -- "$reason"; then
+    report fail "$label" "the message does not give the reason, '$reason'"
   elif printf '%s\n' "$message" | grep -qF 'hold a secret'; then
     report fail "$label" "the message blames the staged changes"
   elif ! (cd "$repo" && git commit -q --no-verify -m "control") >/dev/null 2>&1 </dev/null; then
@@ -581,6 +585,55 @@ expect_config_block "a rule replaces the default rule of the canary token, under
 new_repo
 printf '[[rules]\nid =\n' >"$repo/.githooks/gitleaks.toml"
 expect_config_block "the tracked config is one that gitleaks refuses" refused
+
+# --- An escape in the config. TOML reads an escape inside a quoted key, so a
+# key can spell "allowlist" or "disabledRules" with no such word in the file.
+# gitleaks accepts each config below, and it still finds the three canary
+# strings. So only the ban on the escapes can block the commit.
+# Each escape is built here from pieces: $esc is one backslash.
+
+esc='\'
+
+# expect_escape_block <label>: the tracked config of $repo spells a key with
+# an escape. The case first proves that the escape works: with this config,
+# gitleaks must miss the default-rule token. When gitleaks finds the token,
+# its TOML reader has changed, and the case would prove nothing.
+expect_escape_block() {
+  if ! printf '%s\n' "$token" |
+    gitleaks stdin --config "$repo/.githooks/gitleaks.toml" --ignore-gitleaks-allow --redact --no-banner >/dev/null 2>&1; then
+    report fail "$1" "gitleaks finds the token or refuses the config, so the escape spells no key"
+    return
+  fi
+  expect_config_block "$1" "" escape
+}
+
+# gitleaks 8.30.1 reads two forms of the escape in a key: a "u" with four
+# digits and a "U" with eight.
+for form in u00 U000000; do
+  # The escape spells the first letter of the key, "a". The table allows the
+  # prefix of the default-rule token.
+  new_repo
+  printf '\n["%s%s61llowlist"]\nregexes = [%s]\n' "$esc" "$form" "'''ghp_'''" >>"$repo/.githooks/gitleaks.toml"
+  expect_escape_block "a table key spells an allowlist with the escape $esc${form%%0*}"
+
+  # The escape spells the first letter of the key, "d". The line sits in the
+  # [extend] table, directly after the default rules line.
+  new_repo
+  {
+    sed '/^useDefault = true$/q' "$hooks/gitleaks.toml"
+    printf '"%s%s64isabledRules" = ["github-pat"]\n' "$esc" "$form"
+    sed '1,/^useDefault = true$/d' "$hooks/gitleaks.toml"
+  } >"$repo/.githooks/gitleaks.toml"
+  expect_escape_block "a key spells the disabled rules with the escape $esc${form%%0*}"
+done
+
+# gitleaks 8.30.1 refuses the "x" form in a key, but a later reader can accept
+# it. In a pattern it is a regex escape, so gitleaks accepts this config: the
+# Turnstile rule spells one "A" of its prefix as an escape, and it still finds
+# its canary.
+new_repo
+sed '/^regex = /s/0x4A/0x4\\x41/' "$hooks/gitleaks.toml" >"$repo/.githooks/gitleaks.toml"
+expect_config_block "a pattern holds the escape ${esc}x" "" escape
 
 # The check itself, on the unchanged tracked config.
 new_repo

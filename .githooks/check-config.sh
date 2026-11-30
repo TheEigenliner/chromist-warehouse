@@ -11,6 +11,14 @@
 # reads the whole file, so the words of an allow path are also not allowed in
 # a comment.
 #
+# The escapes. TOML reads an escape inside a quoted key, so a key can spell
+# such a word with no such word in the file. The canary scan does not see
+# that, because the three canary strings still match. gitleaks 8.30.1 reads
+# two forms in a key: a backslash before "u" with four digits, and before "U"
+# with eight. So the check refuses every escape that can spell a character: a
+# backslash before "u", "U" or "x", in any place of the file. The rules of
+# the config use none of them.
+#
 # The canary scan. The text check cannot see whether a rule still works. So
 # gitleaks scans three canary strings with the config, each one on its own,
 # and it must find all three:
@@ -49,6 +57,14 @@ LC_ALL=C grep -Eiq 'allowlist|disabledrules' "$config"
 case $? in
   1) ;;
   0) fail "holds an allowlist or a disabled rule" ;;
+  *) fail "cannot be read" ;;
+esac
+
+# An escape can spell a key that the check above does not see.
+LC_ALL=C grep -Eq '\\[uUx]' "$config"
+case $? in
+  1) ;;
+  0) fail "holds an escape that can spell a character, a backslash before u, U or x" ;;
   *) fail "cannot be read" ;;
 esac
 

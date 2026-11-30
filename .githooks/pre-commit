@@ -19,6 +19,8 @@
 # file .githooks/check-config.sh proves the config, and the hook blocks the
 # commit when the config fails:
 # - The config is missing, or it holds an allowlist or a disabled rule.
+# - The config holds an escape that can spell a character. A quoted key can
+#   spell an allowlist or a disabled rule with such an escape.
 # - The canary scan fails. gitleaks must find three canary strings with the
 #   config: the shape of a Claude API key, which a default rule covers, a
 #   Postgres URL with a password and the shape of a Turnstile secret key. So a
