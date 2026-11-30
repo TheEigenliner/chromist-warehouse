@@ -239,6 +239,8 @@ staged_text() {
 # With "miss" the case first proves its own offset: gitleaks reads the same
 # text with no preparation and must miss the secret. When gitleaks finds it
 # there, gitleaks has changed, and the case would prove nothing.
+# The commit runs with no scan 2, so the case does not depend on the file
+# names that "gitleaks git" skips.
 boundary_case() {
   label=$1
   name=$2
@@ -272,7 +274,10 @@ boundary_case() {
       <"$work/staged-text" >/dev/null 2>&1; then
     report fail "$label" "gitleaks finds the secret with no preparation, so the cut or the skip has moved"
   else
-    expect blocked "$label" "$repo"
+    # With no scan 2, only scan 1 can block the commit.
+    export SKIPPED_SCAN=git
+    with_path "$one_scan_bin:$real_path" expect blocked "$label" "$repo"
+    unset SKIPPED_SCAN
   fi
 }
 
@@ -327,6 +332,30 @@ with_path() {
   "$@"
   PATH=$real_path
 }
+
+# A gitleaks with one scan off. First in PATH, it does nothing for the scan
+# that $SKIPPED_SCAN names, "stdin" or "git", and it is the real gitleaks for
+# the other scan.
+# A stdin scan of one line is a canary scan of the config check. It stays
+# real, so the config check cannot be the cause of a blocked commit.
+REAL_GITLEAKS=$(command -v gitleaks)
+export REAL_GITLEAKS
+one_scan_bin=$(mktemp -d "$work/bin.XXXXXX") || exit 1
+cat >"$one_scan_bin/gitleaks" <<'FAKE'
+#!/bin/sh
+if [ "$1" != "$SKIPPED_SCAN" ]; then
+  exec "$REAL_GITLEAKS" "$@"
+fi
+if [ "$1" != stdin ]; then
+  exit 0
+fi
+input=$(cat)
+if [ "$(($(printf '%s\n' "$input" | wc -l)))" -gt 1 ]; then
+  exit 0
+fi
+printf '%s\n' "$input" | "$REAL_GITLEAKS" "$@"
+FAKE
+chmod +x "$one_scan_bin/gitleaks"
 
 # rand <count>: random letters and digits.
 rand() {
@@ -654,7 +683,9 @@ done
 
 # --- The read boundary of scan 1. gitleaks cuts the text of "gitleaks stdin"
 # near byte 125,000 when the text has no empty line, and it misses a secret
-# on the cut. Scan 2 skips each file name below, so only scan 1 can block.
+# on the cut. Each case of boundary_case commits with no scan 2, so only scan
+# 1 can block. gitleaks 8.30.1 also makes scan 2 skip each file name below,
+# but no case depends on that.
 # The token stands alone here. With a word such as "token" before it, a
 # general rule of gitleaks also matches the first half of a cut token.
 
@@ -710,31 +741,12 @@ new_repo
 git -C "$repo" add package-lock.json
 expect passes "a clean commit with one line of 300 KB" "$repo"
 
-# --- Each scan alone. This gitleaks does nothing for one scan and is the real
-# gitleaks for the other, so the scan that is left must hold the tracked
-# config to block a Postgres URL.
-# A stdin scan of one line is a canary scan of the config check. It stays
-# real, so the config check cannot be the cause of a blocked commit. The clean
-# commit of each round proves that.
-
-REAL_GITLEAKS=$(command -v gitleaks)
-export REAL_GITLEAKS
-one_scan_bin=$(mktemp -d "$work/bin.XXXXXX") || exit 1
-cat >"$one_scan_bin/gitleaks" <<'FAKE'
-#!/bin/sh
-if [ "$1" != "$SKIPPED_SCAN" ]; then
-  exec "$REAL_GITLEAKS" "$@"
-fi
-if [ "$1" != stdin ]; then
-  exit 0
-fi
-input=$(cat)
-if [ "$(($(printf '%s\n' "$input" | wc -l)))" -gt 1 ]; then
-  exit 0
-fi
-printf '%s\n' "$input" | "$REAL_GITLEAKS" "$@"
-FAKE
-chmod +x "$one_scan_bin/gitleaks"
+# --- Each scan alone. The gitleaks with one scan off does nothing for one
+# scan and is the real gitleaks for the other, so the scan that is left must
+# hold the tracked config to block a Postgres URL.
+# The canary scans of the config check stay real, so the config check cannot
+# be the cause of a blocked commit. The clean commit of each round proves
+# that.
 
 for scan in stdin git; do
   export SKIPPED_SCAN=$scan
