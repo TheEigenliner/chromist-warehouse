@@ -1173,6 +1173,15 @@ git -C "$repo" commit -q --no-verify -m "merge side" || exit 1
 rm -f "$repo/.gitleaks.toml"
 expect_push blocked "push: only a merge commit holds a root config file, and the work tree does not" origin main
 
+# A name in another letter case. A checkout on a disk that ignores letter
+# case gives gitleaks such a file under the name that it looks for.
+for name in .GitLeaksIgnore .GITLEAKS.TOML; do
+  push_repo
+  commit_past_hook "$repo" "$name" "x"
+  rm -f "$repo/$name"
+  expect_push blocked "push: a commit holds the root file $name, in another letter case" origin main
+done
+
 # The ban is on the top folder only.
 push_repo
 plant "$repo" sub/.gitleaks.toml "$allow_all"
