@@ -93,10 +93,15 @@ esac
 
 # A letter outside ASCII can spell such a key too. tr removes each byte that
 # the config may hold: a tab, a newline and printable ASCII. No byte may stay.
-other=$(LC_ALL=C tr -d '\11\12\40-\176' <"$config" | wc -c) || fail "cannot be read"
+# A pipe hides the exit status of tr, so tr first runs alone.
+other_bytes() {
+  LC_ALL=C tr -d '\11\12\40-\176' <"$config"
+}
+other_bytes >/dev/null || fail "cannot be read"
+other=$(other_bytes | wc -c) || fail "cannot be read"
 case $((other)) in
   0) ;;
-  *) fail "holds a byte outside ASCII, which can spell a letter of a key" ;;
+  *) fail "holds a byte that is not printable ASCII, a tab or a newline. Such a byte can spell a letter of a key" ;;
 esac
 
 # Each canary is built here from pieces. No tracked file holds a string in

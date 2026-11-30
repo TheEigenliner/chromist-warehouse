@@ -706,6 +706,11 @@ new_repo
 printf '# caf%s\n' "$(printf '\303\251')" >>"$repo/.githooks/gitleaks.toml"
 expect_config_block "a comment of the tracked config holds a letter outside ASCII" "" ASCII
 
+# The ban also covers a control byte. This line ends with a carriage return.
+new_repo
+printf '# a line\r\n' >>"$repo/.githooks/gitleaks.toml"
+expect_config_block "a comment of the tracked config holds a carriage return" "" ASCII
+
 # Another config file. The [extend] table can name a file by a path, and
 # gitleaks then reads the rules and the allow paths of that file. This file
 # holds the tracked config and a table that allows the prefix of the
