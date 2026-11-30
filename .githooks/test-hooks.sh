@@ -1486,15 +1486,25 @@ fi
 # that the environment holds stays exported when the check sets it. This
 # caller exports the two variables that the check uses for the value and for
 # the lead. The mark of the case above is removed first.
+# The case first proves its own gitleaks: with the input in a variable of its
+# environment, that gitleaks must leave the mark. With no mark there, the case
+# would prove nothing.
+label="check: the environment of gitleaks does not hold the input, when the caller exports the variables"
 rm -f "$loud_marks/environment"
-with_path "$loud_bin:$real_path" run_check "$repo" "$claude_key" \
-  env secret=exported lead=exported sh "$repo/.githooks/check-secret.sh"
-if [ "$check_out" != blocked ]; then
-  report fail "check: the environment of gitleaks does not hold the input, when the caller exports the variables" "the output is not 'blocked'"
-elif [ -e "$loud_marks/environment" ]; then
-  report fail "check: the environment of gitleaks does not hold the input, when the caller exports the variables" "it holds the input"
+printf '%s\n' "$claude_key" | CALLER_EXPORT="$claude_key" "$loud_bin/gitleaks" stdin >/dev/null 2>&1
+if [ ! -e "$loud_marks/environment" ]; then
+  report fail "$label" "the gitleaks of the case does not record its environment"
 else
-  report pass "check: the environment of gitleaks does not hold the input, when the caller exports the variables" "not held"
+  rm -f "$loud_marks/environment"
+  with_path "$loud_bin:$real_path" run_check "$repo" "$claude_key" \
+    env secret=exported lead=exported sh "$repo/.githooks/check-secret.sh"
+  if [ "$check_out" != blocked ]; then
+    report fail "$label" "the output is not 'blocked'"
+  elif [ -e "$loud_marks/environment" ]; then
+    report fail "$label" "it holds the input"
+  else
+    report pass "$label" "not held"
+  fi
 fi
 
 # A shell can keep a here-document in a file, which it removes at once. So
