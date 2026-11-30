@@ -36,8 +36,10 @@
 #   one to a temporary file.
 # - The value goes to gitleaks through a pipe, from the printf of the shell
 #   itself. So no process list shows it.
-# - The trace of the shell is off, and the shell exports no variable. All
-#   output of gitleaks is discarded.
+# - The trace of the shell is off, and the shell exports no variable. The
+#   check also removes its own two variables for the value and for the lead
+#   before it reads the input, so an export of the calling shell does not
+#   carry the value to gitleaks. All output of gitleaks is discarded.
 #
 # Its limits:
 # - The check scans the secret alone, with a newline after it. A rule that
@@ -56,6 +58,12 @@
 # variable on, gitleaks would get the value in its environment.
 set +x
 set +a
+
+# "set +a" stops a new export. It does not undo an export that the calling
+# shell already made: a variable that the environment holds stays exported
+# when the check sets it. So the check removes the variable that gets the
+# value, and the variable of the lead, before it reads the input.
+unset secret lead
 
 # fail <message>: every message is fixed text. None holds a part of the
 # input.
