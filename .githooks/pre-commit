@@ -19,6 +19,8 @@
 # file .githooks/check-config.sh proves the config, and the hook blocks the
 # commit when the config fails:
 # - The config is missing, or it holds an allowlist or a disabled rule.
+# - The config holds the word "path". With that key the config can make
+#   gitleaks load another config file, which can hold an allowlist.
 # - The config holds an escape that can spell a character, or a byte outside
 #   ASCII. A quoted key can spell an allowlist or a disabled rule with one.
 # - The canary scan fails. gitleaks must find three canary strings with the

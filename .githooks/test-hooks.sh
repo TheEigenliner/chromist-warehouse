@@ -588,7 +588,7 @@ new_repo
 change_config '$0 == "useDefault = true" { next } { print } $0 == "id = \"postgres-url-password\"" { print "useDefault = true" }'
 expect_config_block "the default rules line sits under a rules table"
 
-for line in "path = '''env\$'''" 'keywords = ["neon"]' 'skipReport = true'; do
+for line in 'keywords = ["neon"]' 'skipReport = true'; do
   new_repo
   add_rule_line postgres-url-password "$line"
   expect_config_block "the Postgres rule is made narrower, with ${line%% *}"
@@ -705,6 +705,34 @@ expect_hidden_block "a key spells the disabled rules with the letter U+017F" ASC
 new_repo
 printf '# caf%s\n' "$(printf '\303\251')" >>"$repo/.githooks/gitleaks.toml"
 expect_config_block "a comment of the tracked config holds a letter outside ASCII" "" ASCII
+
+# Another config file. The [extend] table can name a file by a path, and
+# gitleaks then reads the rules and the allow paths of that file. This file
+# holds the tracked config and a table that allows the prefix of the
+# default-rule token. So the tracked config of each case holds no word of an
+# allow path, and gitleaks still finds the three canary strings.
+other_config="$work/other-config.toml"
+{
+  cat "$hooks/gitleaks.toml"
+  printf '\n[allowlist]\nregexes = [%s]\n' "'''ghp_'''"
+} >"$other_config"
+
+new_repo
+printf '[extend]\npath = "%s"\n' "$other_config" >"$repo/.githooks/gitleaks.toml"
+expect_hidden_block "the tracked config extends another config by a path" "another config"
+
+# gitleaks reads a key in any letter case, and TOML has more than one form
+# for a table.
+new_repo
+printf 'extend = { PATH = "%s" }\n' "$other_config" >"$repo/.githooks/gitleaks.toml"
+expect_hidden_block "the tracked config extends another config, with an inline table and an upper-case key" "another config"
+
+# The ban is on the word, so it also refuses a rule that names a path. Before
+# the ban, the canary scan blocked this config: a stdin scan has no path, so
+# the rule did not find its canary.
+new_repo
+add_rule_line postgres-url-password "path = '''env\$'''"
+expect_config_block "the Postgres rule is made narrower, with path" "" "another config"
 
 # The check itself, on the unchanged tracked config.
 new_repo

@@ -11,6 +11,14 @@
 # reads the whole file, so the words of an allow path are also not allowed in
 # a comment.
 #
+# Another config file. The [extend] table of a config can name another file
+# by the key "path". gitleaks then reads the rules and the allow paths of
+# that file, so the words above are not in the config, and the canary scan
+# still finds its strings. TOML has many forms for that key: a table, a
+# dotted key, an inline table, any letter case. So the check refuses the word
+# "path" in any place of the file, also in a comment. A rule of the config
+# can therefore not name a path.
+#
 # The escapes. TOML reads an escape inside a quoted key, so a key can spell
 # such a word with no such word in the file. The canary scan does not see
 # that, because the three canary strings still match. Three forms of escape
@@ -67,7 +75,15 @@ case $? in
   *) fail "cannot be read" ;;
 esac
 
-# An escape can spell a key that the check above does not see.
+# The [extend] table can name another config file by this key.
+LC_ALL=C grep -iq 'path' "$config"
+case $? in
+  1) ;;
+  0) fail "holds the word \"path\", which can make gitleaks load another config" ;;
+  *) fail "cannot be read" ;;
+esac
+
+# An escape can spell a key that the checks above do not see.
 LC_ALL=C grep -Eq '\\[uUx]' "$config"
 case $? in
   1) ;;

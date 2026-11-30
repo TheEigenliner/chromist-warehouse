@@ -1,13 +1,15 @@
 # The rules of the secret scan (plan.md section 7). Every scan of the hooks in
 # this folder receives this file by an explicit option.
 #
-# This file only adds rules. The hooks refuse it when it names an allow path
-# or a disabled rule, also in a comment. They also refuse it when it holds an
-# escape that can spell a character (a backslash before "u", "U" or "x"), or
-# a byte outside ASCII. A quoted key could spell an allow path with one of
-# them. Before every scan they also prove it with a canary scan
-# (check-config.sh): gitleaks must find a Claude API key, which a default
-# rule covers, and one string for each rule below.
+# This file only adds rules. The hooks refuse it when it names an allow list
+# or a disabled rule, also in a comment. They also refuse the key that makes
+# the [extend] table load another config file, as a word in any place. So
+# this comment does not hold that word, and no rule below can use it. They
+# also refuse an escape that can spell a character (a backslash before "u",
+# "U" or "x") and a byte outside ASCII. A quoted key could spell an allow
+# list with one of them. Before every scan they also prove this file with a
+# canary scan (check-config.sh): gitleaks must find a Claude API key, which a
+# default rule covers, and one string for each rule below.
 #
 # A limit that stays. The default rules of gitleaks bring an allow list of
 # their own, for file names and for values. It stays in force, also for the
