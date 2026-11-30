@@ -46,6 +46,12 @@
 #   The default rules of gitleaks carry their own allowlist, which makes
 #   scan 2 skip some file names, such as package-lock.json. So in those files
 #   no scan is sure to find such a token.
+# - That default allowlist stays in force for every rule, because the config
+#   extends the default rules. It also holds patterns for values. gitleaks
+#   8.30.1 holds the pattern (?i)^true|false|null$. It lets a secret pass
+#   when the secret holds "false", starts with "true" or ends with "null", in
+#   any letter case. This holds for both rules of the config and for the
+#   real-secret check, check-secret.sh.
 # - The canary scan proves three strings and no more. A rule that is made
 #   narrower can still find its canary, and a config change that weakens
 #   another default rule still passes the config check. A change to the

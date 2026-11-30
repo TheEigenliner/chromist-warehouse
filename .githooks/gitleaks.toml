@@ -7,6 +7,14 @@
 # quoted key could spell an allow path with one. Before every scan they also
 # prove it with a canary scan (check-config.sh): gitleaks must find a Claude
 # API key, which a default rule covers, and one string for each rule below.
+#
+# A limit that stays. The default rules of gitleaks bring an allow list of
+# their own, for file names and for values. It stays in force, also for the
+# two rules below. gitleaks 8.30.1 holds the value pattern
+# (?i)^true|false|null$. It lets a secret pass when the secret holds "false",
+# starts with "true" or ends with "null", in any letter case. The name of
+# that list is two words here, because the hooks refuse this file when it
+# holds the name as one word.
 
 title = "Chromist Warehouse secret scan"
 
