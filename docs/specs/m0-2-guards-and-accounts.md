@@ -24,6 +24,8 @@ Amended by the owner on 2026-11-30, after the review of the three fixes: two lim
 
 Amended by the owner on 2026-11-30, after round 2 of the guard review: one limit that remains (section 8).
 
+Amended by the owner on 2026-12-04, at the close of part 2: the real-secret check of the real values is dropped (sections 5 and 6), the agent tooling for Neon and a deny entry for one MCP tool (section 5), and four notes on what remains (section 8).
+
 The slice has two parts, in this order. Part 1 is the guard work. Part 2 is the accounts. No key exists before part 1 passes its review.
 
 ## 1. Observable result
@@ -134,6 +136,10 @@ The secret scan gains rules for the two formats. A second hook scans every commi
 - **Names.** Any name that the owner chooses at a provider (a workspace, a project, a subdomain, a widget) holds no personal data.
 - **The provider table.** A new note in `docs/research/` holds one row for each provider: the card request (yes or no, and at which step), the free limits that the M0 spikes depend on, the link to the provider's page and the date read. The assistant drafts each limit from the provider's page; the owner checks each row against the page or the account dashboard. The Anthropic row records the spend limit and the auto-reload setting.
 - **What the table never holds.** An account email, an account id, a project id, the owner's plan or the credit amount.
+- **The note with the table (2026-12-04).** It is [Provider accounts, card requests and free limits](../research/provider-accounts.md).
+- **The real-secret check of the real values is dropped (owner, 2026-12-04).** The owner ran the check on the real API key on 2026-11-30, and the result was "not blocked". A rule for that kind of key was planned, and the owner then dropped it. On 2026-12-04 the owner dropped the check for every real value. The check script and its test cases stay. Section 6 holds the result for each real secret, and section 8 holds the two limits that follow.
+- **Agent tooling for Neon (owner, 2026-12-04).** The owner had two Neon skills and the Neon MCP server installed for Claude Code. Both sit in the owner's own Claude Code config, outside the repository. The server runs in read-only mode, with OAuth and no API key. The repository gains no file for them.
+- **A deny entry for one MCP tool (owner, 2026-12-04).** The Claude Code settings file also denies the tool of the Neon MCP server that returns a connection string. By Neon's own page, read-only mode already hides that tool. The entry stands if a later change removes that mode. The rule of `CLAUDE.md` on secret values now names such a tool too.
 
 ### Documents that ride in this pull request
 
@@ -210,12 +216,14 @@ A good test here runs the real hook through a real git command and checks only w
 
 **Pass or fail criteria, the real secrets.** The owner runs the real-secret check and reports each result. The value never appears in a session.
 
-| Real secret | Expected result | On a fail |
-|---|---|---|
-| The API key | Blocked | The rule set is fixed before part 2 goes on |
-| The Neon database URL with its password | Blocked | The same |
-| The Turnstile secret key | Blocked | The same |
-| The Turnstile site key | Not blocked | Rule 2 is fixed |
+| Real secret | Expected result | On a fail | Result |
+|---|---|---|---|
+| The API key | Blocked | The rule set is fixed before part 2 goes on | Not blocked, on 2026-11-30. No rule fix, by the owner's decision of 2026-12-04 |
+| The Neon database URL with its password | Blocked | The same | Not checked. The owner dropped the check on 2026-12-04 |
+| The Turnstile secret key | Blocked | The same | Not checked. The owner dropped the check on 2026-12-04 |
+| The Turnstile site key | Not blocked | Rule 2 is fixed | Not checked. The owner dropped the check on 2026-12-04 |
+
+**The check of the real values is dropped (owner, 2026-12-04).** The first three columns are the criteria as the owner approved them. The row of the API key failed, and its "On a fail" step did not take place: the owner chose no rule fix, and part 2 went on by the owner's decision. The other three rows have no result. Section 8 holds the two limits that follow.
 
 **Pass or fail criteria, part 2.**
 
@@ -253,8 +261,12 @@ A good test here runs the real hook through a real git command and checks only w
 - **What the canary scan does not prove.** It proves three strings, one for each format. A rule that is made narrower can still find its canary, and a config change that weakens another default rule still passes both checks. So every change to the config needs the owner's review.
 - **Two configs that pass the config check (owner, 2026-11-30).** The review of the three fixes proved two cases of the limit above. Each config passed every part of the config check, and gitleaks missed a token that a default rule covers. The first config leaves the default rules off and holds a rule of its own that finds the Claude API key canary. The second keeps the default rules and holds a rule with the id of another default rule, with another pattern or with a high entropy value; that rule replaces the default rule. No count of canary strings covers every default rule, and the owner reads every change to the config. The owner accepted this limit.
 - **When the `pre-push` hook blocks a push.** The secret is already in a local commit. Removing it rewrites the branch, and a force-push is not allowed. So the case comes to the owner as a decision brief, and the secret is revoked first.
-- **The M0-1 hook stays in force** on `main` until this slice merges. The new hooks run in the slice's own worktree from the first guard commit.
+- **The M0-1 hook stays in force** on `main` until this slice merges. The new hooks run on the slice's branch from the first guard commit.
+- **The implement sessions ran in the main checkout (owner, 2026-11-29).** The implement sessions of M0-2 ran in the main checkout, with no separate worktree, by the owner's decision of 2026-11-29, because no other slice ran at the time. plan.md section 9.3 names a worktree for each slice.
 - **A rule that fails a real secret** is fixed in this slice, on the same branch, and the test script gains the case.
+- **The secret scan does not block the new kind of Claude key (owner, 2026-12-04).** The Console issued a key of a kind that no rule covers. By the owner's report, the key starts with `sk-ant-usr` and has 106 characters. gitleaks 8.30.1 knows two shapes of a Claude key only: `sk-ant-api03-` and `sk-ant-admin01-`. The provider's page on authentication gives no prefix for any kind of key. So both hooks let this key pass, in a file and in a commit message. A rule for it was planned, and the owner dropped it. Three things limit the damage: the workspace spend limit of US$5 a month, the password manager that holds the key until a slice needs it, and the local `.env` file, which git ignores. Nobody checked whether GitHub push protection knows this kind of key.
+- **No real Neon URL and no real Turnstile key was checked (owner, 2026-12-04).** The owner dropped the real-secret check before a run on those three values. So rule 1 and rule 2 are proved against strings that the tests build, and against no real secret. The prefix and the two lengths of rule 2 stay an assumption. The check ran on the real Claude key only, on 2026-11-30, and it gave "not blocked".
+- **The deny entry for the MCP tool is not tested (owner, 2026-12-04).** The entry names the tool by the server name `neon`, so it does not cover the same server under another name. No session has run the tool against the entry, because the server needs the owner's sign-in. The rule of `CLAUDE.md` on secret values covers what the entry does not.
 - **What the real-secret check does not prove.** It scans the secret alone on one line. A rule that needs a certain character after the value can still miss the same value in a file. gitleaks reads a pipe in parts, so a secret that is longer than 25,000 bytes, or that holds an empty line, can sit on a cut. The check that the shell's own `printf` exists has no test case, because every shell of the test machine has one.
 
 ## 9. High-risk mark
