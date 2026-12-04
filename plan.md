@@ -466,7 +466,7 @@ Voice comes early: Telmi speaks through browser speech from M3. A minimal trace 
   - [Front end technology](./docs/opening-decisions/front-end-technology.md), [Repo layout](./docs/opening-decisions/repo-layout.md) and [Catalogue record fields](./docs/opening-decisions/catalogue-record-fields.md).
   - [What a reviewer sees before M11](./docs/opening-decisions/what-a-reviewer-sees-before-m11.md): what the public URL shows after each milestone, which numbers appear early, and how the site says what works today.
   - **Python service internals.** The web framework, the migration tool and the test framework.
-  - **Environments and secrets.** Local, CI and production, and where each secret lives.
+  - **Environments and secrets.** Local, CI and production, and where each secret lives. This decision also reopens one gap of M0-2: the secret scan has no rule for the kind of Claude key that the Console issues now, and the CI scan would use the same rules ([M0-2 spec](./docs/specs/m0-2-guards-and-accounts.md), section 8).
 - **What the agents build:** schema and migrations; seed files from the approved lists; a draft suburb-to-district table; a catalogue page served from the database through the Worker; CI that runs lint, format and tests on every pull request, as a required check on `main` (section 9.3); the list of high-risk paths.
 - **Owner work:** approve every list; spot-check the suburb table against a real map.
 - **Proof elements for the site:** schema diagram; the approved catalogue list; CI badge.
