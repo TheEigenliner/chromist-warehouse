@@ -1,0 +1,25 @@
+[project]
+name = "hello-render"
+version = "0.0.0"
+description = "M0-3 spike: the hello service of path 1 (Render). Throwaway code."
+requires-python = "==3.13.*"
+dependencies = [
+    "anthropic>=2.17.0",
+    "fastapi>=0.165.1",
+    "psycopg[binary]>=3.3.9",
+    "uvicorn>=0.55.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+# No cache folder: the spike must create no folder that .gitignore does not list.
+addopts = "-p no:cacheprovider"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
