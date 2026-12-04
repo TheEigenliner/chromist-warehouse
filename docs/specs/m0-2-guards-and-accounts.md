@@ -24,6 +24,8 @@ Amended by the owner on 2026-11-30, after the review of the three fixes: two lim
 
 Amended by the owner on 2026-11-30, after round 2 of the guard review: one limit that remains (section 8).
 
+Amended by the owner on 2026-12-04, after the final review: user story 10 says what the owner did with the real-secret check (section 4), and the spec gives the count of runs on the API key (sections 5, 6 and 8).
+
 Amended by the owner on 2026-12-04, at the close of part 2: the real-secret check of the real values is dropped (sections 5, 6 and 8), the agent tooling for Neon and a deny entry for one MCP tool (sections 5 and 8), the checkout of the implement sessions (section 8), and the link to the note with the provider table (section 5).
 
 The slice has two parts, in this order. Part 1 is the guard work. Part 2 is the accounts. No key exists before part 1 passes its review.
@@ -57,7 +59,7 @@ The secret scan gains rules for the two formats. A second hook scans every commi
 7. As the owner, I want a push blocked when a merge commit brings in a secret, so that a merge is no way around the scan.
 8. As the owner, I want both hooks to block when gitleaks or the config is missing, so that a broken setup never passes silently.
 9. As the owner, I want no allow path in the config, so that no entry can switch a rule off without my approval.
-10. As the owner, I want to check the rules against my real secrets without showing them to anyone, so that I know the rules match the real formats.
+10. As the owner, I want to check the rules against my real secrets without showing them to anyone, so that I know the rules match the real formats. The check exists. The owner ran it on one real secret, the API key, and dropped the other runs on 2026-12-04 (section 6).
 11. As the owner, I want every agent session to know that it must not read a secret file, so that no key enters a conversation.
 12. As the owner, I want the API key inside a workspace with a US$5 monthly limit and auto-reload off, so that a mistake cannot spend more.
 13. As the owner, I want exactly one API key to exist, so that I know which key to revoke.
@@ -102,7 +104,7 @@ The secret scan gains rules for the two formats. A second hook scans every commi
   6. **The push URL.** The remote-tracking refs show what the fetch URL of a remote holds. The hook uses them only when the push goes to that URL. A push to another URL scans more commits and never fewer.
 - **The `pre-commit` hook.** Both of its scans receive the tracked config. Its comment lists the new cover and the limits that remain.
 - **Tests are tracked.** One script runs every case of section 6 through real git commands and prints pass or fail for each case. It builds every token-shaped string at runtime, so no such string enters a tracked file. It is a build guard.
-- **The real-secret check (new in this spec).** A small tracked script reads one secret from standard input, runs the scan with the tracked config and prints only "blocked" or "not blocked". The owner runs it in the owner's own terminal, once for each real secret, and reports the result. No agent runs it on a real secret. The owner dropped these runs on 2026-12-04, after the run on the API key (part 2).
+- **The real-secret check (new in this spec).** A small tracked script reads one secret from standard input, runs the scan with the tracked config and prints only "blocked" or "not blocked". The owner runs it in the owner's own terminal, once for each real secret, and reports the result. No agent runs it on a real secret. The owner dropped these runs on 2026-12-04, after two runs on the API key (part 2).
 - **What the review of the real-secret check added (owner, 2026-11-29).** The check does seven things that the point above does not name. The review of its ticket proved the gaps of points 2, 4, 6 and 7 with strings that it built at runtime.
   1. **Three results.** The exit status is 0 for "blocked", 1 for "not blocked" and 2 for an error. An error prints a short message and no result. The check gives the error for an empty input, a missing gitleaks, a scan that fails, and a config that fails the shared config check. So it never reports on a run that did not scan.
   2. **The root files.** A `.gitleaks.toml` or a `.gitleaksignore` file at the repository root gives the error, as it blocks a commit and a push. Without this, an ignore file gave "not blocked" for a token.
@@ -137,7 +139,7 @@ The secret scan gains rules for the two formats. A second hook scans every commi
 - **The provider table.** A new note in `docs/research/` holds one row for each provider: the card request (yes or no, and at which step), the free limits that the M0 spikes depend on, the link to the provider's page and the date read. The assistant drafts each limit from the provider's page; the owner checks each row against the page or the account dashboard. The Anthropic row records the spend limit and the auto-reload setting.
 - **What the table never holds.** An account email, an account id, a project id, the owner's plan or the credit amount.
 - **The note with the table (2026-12-04).** It is [Provider accounts, card requests and free limits](../research/provider-accounts.md).
-- **The real-secret check of the real values is dropped (owner, 2026-12-04).** The owner ran the check on the real API key on 2026-11-30, and the result was "not blocked". A rule for that kind of key was planned, and the owner then dropped it. On 2026-12-04 the owner dropped the check for every real value. The check script and its test cases stay. Section 6 holds the result for each real secret, and section 8 holds the two limits that follow.
+- **The real-secret check of the real values is dropped (owner, 2026-12-04).** The owner ran the check on the real API key twice on 2026-11-30, and both results were "not blocked". A rule for that kind of key was planned, and the owner then dropped it. On 2026-12-04 the owner dropped the check for every real value. The check script and its test cases stay. Section 6 holds the result for each real secret, and section 8 holds the two limits that follow.
 - **Agent tooling for Neon (owner, 2026-12-04).** The owner had two Neon skills and the Neon MCP server installed for Claude Code. Both sit in the owner's own Claude Code config, outside the repository. The server runs in read-only mode, with OAuth and no API key. The repository gains no file for them.
 - **A deny entry for one MCP tool (owner, 2026-12-04).** The Claude Code settings file also denies the tool of the Neon MCP server that returns a connection string. By Neon's own page, read-only mode already hides that tool. The entry stands if a later change removes that mode. The rule of `CLAUDE.md` on secret values now names such a tool too.
 
@@ -218,7 +220,7 @@ A good test here runs the real hook through a real git command and checks only w
 
 | Real secret | Expected result | On a fail | Result |
 |---|---|---|---|
-| The API key | Blocked | The rule set is fixed before part 2 goes on | Not blocked, on 2026-11-30. No rule fix, by the owner's decision of 2026-12-04 |
+| The API key | Blocked | The rule set is fixed before part 2 goes on | Not blocked, in two runs on 2026-11-30. No rule fix, by the owner's decision of 2026-12-04 |
 | The Neon database URL with its password | Blocked | The same | Not checked. The owner dropped the check on 2026-12-04 |
 | The Turnstile secret key | Blocked | The same | Not checked. The owner dropped the check on 2026-12-04 |
 | The Turnstile site key | Not blocked | Rule 2 is fixed | Not checked. The owner dropped the check on 2026-12-04 |
@@ -265,7 +267,7 @@ A good test here runs the real hook through a real git command and checks only w
 - **The implement sessions ran in the main checkout (owner, 2026-11-29).** The implement sessions of M0-2 ran in the main checkout, with no separate worktree, by the owner's decision of 2026-11-29, because no other slice ran at the time. plan.md section 9.3 names a worktree for each slice.
 - **A rule that fails a real secret** is fixed in this slice, on the same branch, and the test script gains the case. The owner set this point aside for the Claude key on 2026-12-04: the scan has no rule for that key, and the point below on the new kind of Claude key holds the limit.
 - **The secret scan does not block the new kind of Claude key (owner, 2026-12-04).** The Console issued a key of a kind that no rule covers. By the owner's report, the key starts with `sk-ant-usr`, and the copied text had 106 characters. Nobody confirmed that the copied text was the whole key. gitleaks 8.30.1 knows two shapes of a Claude key only: `sk-ant-api03-` and `sk-ant-admin01-`. The provider's page on authentication gives no prefix for any kind of key. So both hooks let this key pass, in a file and in a commit message. A rule for it was planned, and the owner dropped it. Three things limit the damage: the workspace spend limit of US$5 a month, the password manager that holds the key until a slice needs it, and the local `.env` file, which git ignores. Nobody checked whether GitHub push protection knows this kind of key.
-- **No real Neon URL and no real Turnstile key was checked (owner, 2026-12-04).** The owner dropped the real-secret check before a run on those three values. So rule 1 and rule 2 are proved against strings that the tests build, and against no real secret. The prefix and the two lengths of rule 2 stay an assumption. The check ran on the real Claude key only, on 2026-11-30, and it gave "not blocked".
+- **No real Neon URL and no real Turnstile key was checked (owner, 2026-12-04).** The owner dropped the real-secret check before a run on those three values. So rule 1 and rule 2 are proved against strings that the tests build, and against no real secret. The prefix and the two lengths of rule 2 stay an assumption. The check ran on the real Claude key only, twice on 2026-11-30, and both runs gave "not blocked".
 - **The deny entry for the MCP tool is not tested (owner, 2026-12-04).** The entry names the tool by the server name `neon`, so it does not cover the same server under another name. No session has run the tool against the entry, because the server needs the owner's sign-in. The rule of `CLAUDE.md` on secret values covers what the entry does not.
 - **What the real-secret check does not prove.** It scans the secret alone on one line. A rule that needs a certain character after the value can still miss the same value in a file. gitleaks reads a pipe in parts, so a secret that is longer than 25,000 bytes, or that holds an empty line, can sit on a cut. The check that the shell's own `printf` exists has no test case, because every shell of the test machine has one.
 
