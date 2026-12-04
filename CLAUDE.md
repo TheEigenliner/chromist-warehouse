@@ -7,9 +7,11 @@
 - Never change a file in `.githooks/` without the owner's approval. Every file there is part of the secret scan or of its tests.
 - Never change `.claude/settings.json` without the owner's approval. It holds the deny rule for the secret files.
 - Never add a `.gitattributes`, `.gitleaks.toml` or `.gitleaksignore` file without the owner's approval. Each can hide content from the secret scan.
-- Never read, print or copy a secret file or a secret value. This holds for every tool, and for every shell command.
+- Never read, print or copy a secret file or a secret value. This holds for every tool, and for every shell command. It also holds for an MCP tool that returns a connection string.
 
 `.claude/settings.json` denies the file tools access to the secret files that `.gitignore` lists. `.env.example` stays readable: in the deny list, its entry must stay after the `.env.*` entry.
+
+The same file denies one MCP tool: `mcp__neon__get_connection_string`. It is the tool of the Neon MCP server that returns a connection string. The entry depends on the server name `neon`. The owner approved it on 2026-12-04. No session has tested it live.
 
 A test on 2026-11-30 (Claude Code 2.1.303), in a session at the repository root, showed what the deny rule stops:
 
