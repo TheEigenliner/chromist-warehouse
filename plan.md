@@ -196,12 +196,12 @@ It is tuned for high recall on the third band. It is proved with about 150 hand-
 **The public repository (owner, 2026-11-29).** Settled 2026-11-14: the repository is public from the first push, because the commit history is evidence.
 
 - **Root and name.** The root is the `chromist-warehouse/` folder alone. On GitHub the repository is `chromist-warehouse`, under the owner's account. No file holds the owner's real name or email, and every commit uses the GitHub noreply address.
-- **Public.** The code, this plan, [CONTEXT.md](./CONTEXT.md), the ADRs in `docs/adr/`, the two logs in `docs/learning/`, the opening decisions in `docs/opening-decisions/`, the research notes in `docs/research/`, the cuts in `docs/cuts/`, the specs in `docs/specs/`, and the rules for coding agents in `CLAUDE.md` and `docs/agents/`.
+- **Public.** The code, this plan, [CONTEXT.md](./CONTEXT.md), the ADRs in `docs/adr/`, the two logs in `docs/learning/`, the opening decisions in `docs/opening-decisions/`, the research notes in `docs/research/`, the cuts in `docs/cuts/`, the specs in `docs/specs/`, the rules for coding agents in `CLAUDE.md` and `docs/agents/`, and the Claude Code settings file (`.claude/settings.json`).
 - **Private.** The planning working notes and the build tickets in `.scratch/` (ignored by git), the learning backlog, and the notes that cover both portfolio projects. Nothing in the repository links to them.
 - **Licence.** MIT for the code and the project documents. The fiction (the names, the documents written inside the fiction, and the art) is not licensed for reuse, and the README says so.
 - **The README until M11.** The README is the landing page until M11. It holds a one-line headline, a status table with one row per milestone that says what works today, the public disclosure (section 9), the parody notice (section 8) and links to this plan and the ADRs. The status table gains a row when a milestone closes.
 - **Sharing.** The owner gives the link to employers from the close of M3, when Telmi works. Before that, the owner gives it only when an employer asks.
-- **Secret scanner.** A gitleaks pre-commit hook scans the staged changes of every commit, from the first commit, and blocks the commit when it finds a key. The hook catches an accident; it cannot stop a commit that skips hooks. GitHub secret scanning and push protection are the second line, and both are on.
+- **Secret scanner.** A gitleaks `pre-commit` hook scans the staged changes of every commit, from the first commit, and blocks the commit when it finds a key. A `pre-push` hook scans every commit that a push would add to the remote, with its message, so it also covers a commit that skipped the first hook. Both hooks use the tracked config in `.githooks/`, which keeps the default rules of gitleaks and adds two: a Postgres URL with a password and a Turnstile secret key. The hooks catch an accident; they cannot stop a push that skips hooks. GitHub secret scanning and push protection are the second line, and both are on.
 
 **The first push.** It is the first slice of M0, before any spike code. The owner gives a yes before the push. Section 9.3 gives the order of its commits and its review. Seven checks come first:
 
@@ -350,7 +350,7 @@ The owner approves the spec in the session. The assistant then writes "Approved 
 
 | From | Check |
 |---|---|
-| M0 | The gitleaks pre-commit hook. A spike also records its own pass or fail. |
+| M0 | The gitleaks `pre-commit` hook and the gitleaks `pre-push` hook. A spike also records its own pass or fail. |
 | M1 | Lint, format and tests, locally and in CI on the pull request. CI becomes a required check on `main` when it first exists. CI also runs a gitleaks scan over the commits of the pull request, because the pre-commit hook does not run for every way that a commit is made. |
 | M5 | The eval regression job, inside its credit budget. |
 
@@ -361,7 +361,7 @@ The owner approves the spec in the session. The assistant then writes "Approved 
 | Area | Covers |
 |---|---|
 | Money | Aussie buck prices and the price function; real API spend (the spend counter, the limits, the token caps) |
-| A guard | Product guards: the edge guard, the real-world gate, the fit check, the under-18 rule, input ranges, the loop cap, the tool allowlist. Build guards: a test of a high-risk rule, the CI config, the gitleaks hook in `.githooks/`, any gitleaks config or ignore file, `.gitattributes` and `.gitignore` |
+| A guard | Product guards: the edge guard, the real-world gate, the fit check, the under-18 rule, input ranges, the loop cap, the tool allowlist. Build guards: a test of a high-risk rule, the CI config, every file in `.githooks/`, the Claude Code settings file (`.claude/settings.json`), any gitleaks config or ignore file, `.gitattributes` and `.gitignore` |
 | Privacy | The body record, visit data, traces, the deletion job, the browser ID, secrets |
 | Order confirmation | The recorded yes, and every path that creates an order or a booking |
 
@@ -450,7 +450,7 @@ Voice comes early: Telmi speaks through browser speech from M3. A minimal trace 
 - **Decisions the owner makes:** pass/fail criteria for each spike, written before running it; the time boxes; the test phones; whether the art test passes or the fallback starts.
 - **Opening decisions:** each is made from a decision brief, before the first code that depends on it.
   - [Starting art rules for the M0 art test](./docs/opening-decisions/starting-art-rules.md) and [Sprite composer design](./docs/opening-decisions/sprite-composer-design.md). Together they are the first art slice.
-  - **Hosting candidates.** Which candidates the hosting spike tests. The [hosting research](./docs/research/hosting-free-tiers.md) found no card requirement and no broken limit in the section 10 stack. Three facts are still unmeasured: server-sent events through a Worker without buffering, a streamed Claude call under the 10 ms CPU limit, and the Anthropic SDK on Python Workers. Python Workers are now generally available, which makes the all-Cloudflare option stronger than section 10 assumed. Most other free Python hosts fail the no-card rule; Railway Free and Vercel Hobby remain. The stack reopens only if a spike fails.
+  - **Hosting candidates.** Which candidates the hosting spike tests. Answered by the owner on 2026-11-29: see [Hosting candidates](./docs/opening-decisions/hosting-candidates.md). The [hosting research](./docs/research/hosting-free-tiers.md) found no card requirement and no broken limit in the section 10 stack. Three facts are still unmeasured: server-sent events through a Worker without buffering, a streamed Claude call under the 10 ms CPU limit, and the Anthropic SDK on Python Workers. Python Workers are now generally available, which makes the all-Cloudflare option stronger than section 10 assumed. Most other free Python hosts fail the no-card rule; Railway Free and Vercel Hobby remain. The stack reopens only if a spike fails.
   - **Signature voice.** Whether it stays in the plan hangs on the phone measurements. The [voice research](./docs/research/browser-voice-facts.md) weakens the case for Kokoro: it is unproven on iPhone (an open issue reports a hang on iOS 26.1), the WebGPU path downloads 325 MB against 92 MB on WASM, Safari deletes the cached model after 7 days without a visit, the voices' training sources are undocumented, and the phonemiser's link to GPL eSpeak NG is not settled.
 - **What the agents build:** the repository setup for the first push (the README, the LICENSE, the gitleaks hook, the M0 cut and the first spec; sections 7 and 9.3); the branch rule on `main` after the push; a hello endpoint on the candidate host; a Worker that proxies one streamed answer; a Neon database with pgvector on; a cold-start script; a voice test page (browser speech, Kokoro, filter, time to first spoken word); the art test (Telmi's face, six implants, one district of the map); a spike-results note.
 - **Owner work:** claim the API credit on claude.ai; create a separate workspace with a spend limit and auto-reload off; create the key there; create provider accounts and note any card request; copy each free limit from the provider's own pages; run the voice page on a real iPhone and a real Android phone; judge the art test; read the hook script and the personal-data sweep result, then approve the first push (sections 7 and 9.3); write the reason in each entry of the rejected-diff log and the bugs-caught log, which both start empty in the first push.
@@ -466,7 +466,7 @@ Voice comes early: Telmi speaks through browser speech from M3. A minimal trace 
   - [Front end technology](./docs/opening-decisions/front-end-technology.md), [Repo layout](./docs/opening-decisions/repo-layout.md) and [Catalogue record fields](./docs/opening-decisions/catalogue-record-fields.md).
   - [What a reviewer sees before M11](./docs/opening-decisions/what-a-reviewer-sees-before-m11.md): what the public URL shows after each milestone, which numbers appear early, and how the site says what works today.
   - **Python service internals.** The web framework, the migration tool and the test framework.
-  - **Environments and secrets.** Local, CI and production, and where each secret lives.
+  - **Environments and secrets.** Local, CI and production, and where each secret lives. This decision also reopens one gap of M0-2: the secret scan has no rule for the kind of Claude key that the Console issues now, and the CI scan would use the same rules ([M0-2 spec](./docs/specs/m0-2-guards-and-accounts.md), section 8).
 - **What the agents build:** schema and migrations; seed files from the approved lists; a draft suburb-to-district table; a catalogue page served from the database through the Worker; CI that runs lint, format and tests on every pull request, as a required check on `main` (section 9.3); the list of high-risk paths.
 - **Owner work:** approve every list; spot-check the suburb table against a real map.
 - **Proof elements for the site:** schema diagram; the approved catalogue list; CI badge.

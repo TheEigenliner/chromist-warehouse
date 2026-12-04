@@ -1,0 +1,278 @@
+#!/bin/sh
+# Scans the commits that a push would add to the remote, and blocks the push
+# when one of them holds a secret (plan.md section 7). Turn it on once per
+# clone:
+#   git config core.hooksPath .githooks
+#
+# The other hook of this folder, pre-commit, scans the staged changes of a
+# commit. It does not run for --no-verify, a rebase, a cherry-pick, a revert,
+# a merge that git commits itself or "git am", and it does not read commit
+# messages. This hook covers those commits and those messages at push time.
+#
+# The commits of a push. Git gives the hook each ref of the push, with the
+# object that the remote has for that ref now: the remote object. The hook
+# scans every commit that a pushed ref reaches and that the remote does not
+# hold. The remote holds what a remote object reaches, and what a
+# remote-tracking ref of that remote reaches. So for a new branch or a new
+# tag, the hook scans the commits that no remote-tracking ref of that remote
+# holds. A push that only deletes refs adds no commit, and it passes.
+#
+# The rules are the default rules of gitleaks and the two rules of the tracked
+# config, .githooks/gitleaks.toml. The hook runs two scans, and either one can
+# block the push:
+# - Scan 1 reads the commits as plain text, for every file name: each commit
+#   with its message and its patch, and each merge commit against each of its
+#   parents. A tag with a message is an object of its own, and the text holds
+#   it too. The shared file .githooks/scan-text.sh gives that text to gitleaks
+#   in pieces that share 16,000 bytes. So a token of that length or shorter
+#   never sits on a read boundary of gitleaks, and the marker of a binary
+#   format in the text does not make gitleaks skip the scan.
+# - Scan 2 lets gitleaks read the same commits itself. It does not read a
+#   commit message, a merge commit or some file names, such as
+#   package-lock.json.
+#
+# The hook fails closed. It blocks the push in each of these cases:
+# - gitleaks is missing, or a shared file of this folder is missing.
+# - A .gitleaks.toml or a .gitleaksignore file is in the top folder of the
+#   work tree, or in the top folder of a commit of the push. The hooks block
+#   while such a file is in the work tree, so their scans do not read it. A
+#   later scan from a checkout of that commit would read it. In a commit, the
+#   hook finds each name in any letter case, also with the long s or the
+#   Kelvin sign in it.
+# - The shared file .githooks/check-config.sh fails the tracked config. That
+#   is the check of pre-commit, with the canary scan.
+# - The hook cannot read a line that git gave it, or a ref of the push does
+#   not point to a commit.
+# - git cannot read a tag, cannot list the commits or cannot read the top
+#   folder of a commit, or mktemp fails.
+#
+# The hook catches an accident. Its known limits:
+# - "git push --no-verify" skips this hook, and a changed core.hooksPath skips
+#   both hooks.
+# - No hook runs for a merge made on GitHub.
+# - The hook trusts the remote-tracking refs of the clone, and it does not
+#   scan a commit that such a ref reaches. Those refs are wrong after the URL
+#   of the remote changes to another repository, for example with "git remote
+#   set-url". The hook then skips a commit that the old repository holds,
+#   also when the new repository does not hold it.
+# - It sees only the pointer of a file that Git LFS stores.
+# - It misses a secret in text that is not UTF-8, in compressed or encoded
+#   content, and in a format that no rule covers.
+# - A token that is longer than 16,000 bytes can sit on a cut of scan 1.
+# - The canary scan proves three strings and no more. A change to the config
+#   needs the owner's review.
+# Scan 1 also blocks more than a new secret:
+# - It reads the lines that a commit removes. So it blocks a commit that
+#   removes a secret, also when the remote holds that secret already.
+# - It reads a merge commit against each parent. So a push of a merge with
+#   main scans the changes of main again.
+# GitHub push protection is the second line.
+# The tests are in .githooks/test-hooks.sh.
+
+remote=$1
+push_url=$2
+
+# block <reason> [what to do]: prints the reason and stops the push.
+block() {
+  echo "pre-push: $1, so the push is blocked." >&2
+  if [ -n "$2" ]; then
+    echo "pre-push: $2" >&2
+  fi
+  exit 1
+}
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  block "gitleaks is not installed" "install gitleaks, then push again."
+fi
+
+# No variable, config file, ignore file or "gitleaks:allow" comment may switch
+# a rule off.
+unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
+
+# A replace ref makes git read another object in place of the real one. The
+# push sends the real one, so both scans must read it.
+export GIT_NO_REPLACE_OBJECTS=1
+
+root=$(git rev-parse --show-toplevel) || block "git cannot find the top folder"
+cd "$root" || block "the hook cannot enter the top folder"
+
+for file in .gitleaks.toml .gitleaksignore; do
+  if [ -e "$file" ]; then
+    block "$file can switch off the secret scan" "remove $file, then push again."
+  fi
+done
+
+# The hook needs both shared files of this folder.
+for file in check-config.sh scan-text.sh; do
+  if [ ! -f ".githooks/$file" ]; then
+    block ".githooks/$file is missing"
+  fi
+done
+
+# The config check prints the reason when the config fails. The standard
+# input of the hook holds the refs of the push, so the check does not get it.
+config=.githooks/gitleaks.toml
+if ! sh .githooks/check-config.sh pre-push "$config" </dev/null; then
+  block "the scan config did not pass its check"
+fi
+
+# Two temporary files: the text of scan 1, and a buffer. The buffer holds one
+# tag object at a time, then the list of the commits of the push, and later
+# the findings that scan 1 prints.
+text=$(mktemp) || block "mktemp failed"
+trap 'rm -f "$text"' EXIT
+trap 'exit 1' HUP INT TERM
+buffer=$(mktemp) || block "mktemp failed"
+trap 'rm -f "$text" "$buffer"' EXIT
+
+# is_hex <text>: true for an object id.
+is_hex() {
+  case $1 in
+    '' | *[!0-9a-f]*) return 1 ;;
+  esac
+}
+
+# is_zero <object id>: true for the id that git gives for no object.
+is_zero() {
+  case $1 in
+    *[!0]*) return 1 ;;
+  esac
+}
+
+# Git gives one line for each ref of the push: the local ref, the local
+# object, the remote ref and the remote object. The loop reads them on file
+# descriptor 3, so no command inside it can take a line.
+include=
+exclude=
+while read -r local_ref local_oid remote_ref remote_oid <&3; do
+  if ! is_hex "$local_oid" || ! is_hex "$remote_oid"; then
+    block "the hook cannot read a line that git gave it"
+  fi
+  # A deletion adds no commit to the remote.
+  if is_zero "$local_oid"; then
+    continue
+  fi
+  # A tag with a message is an object of its own, and it can point to another
+  # one. The text of scan 1 gets each such object. Its lines are indented, as
+  # the lines of a commit message are, so only the line above them starts
+  # with "tag object".
+  object=$local_oid
+  while [ "$(git cat-file -t "$object" 2>/dev/null)" = tag ]; do
+    git cat-file tag "$object" >"$buffer" || block "git cannot read a tag of the push"
+    {
+      echo "tag object $object"
+      LC_ALL=C sed 's/^/    /' "$buffer"
+      echo
+    } >>"$text" || block "the hook cannot write the text of scan 1"
+    object=$(sed -n '1s/^object //p' "$buffer")
+  done
+  # "git log" prints nothing for a file or a folder, so a ref to one would
+  # pass with no scan.
+  if ! git rev-parse --verify --quiet "$local_oid^{commit}" >/dev/null 2>&1; then
+    block "$local_ref does not point to a commit"
+  fi
+  include="$include $local_oid"
+  # The remote holds every commit that its own object reaches. A new ref has
+  # no remote object. A remote object that this repository does not hold
+  # cannot limit the list, so the list is then longer and never shorter.
+  if ! is_zero "$remote_oid" && git cat-file -e "$remote_oid^{commit}" 2>/dev/null; then
+    exclude="$exclude $remote_oid"
+  fi
+done 3<&0 </dev/null
+
+if [ -z "$include" ]; then
+  exit 0
+fi
+
+# The remote also holds every commit that one of its remote-tracking refs
+# reaches. Those refs show what the fetch URL of a remote with a name holds.
+# So the hook uses them only when the push goes to that URL. Each other push
+# scans more commits and never fewer.
+tracking=
+case $remote in
+  '' | *[!A-Za-z0-9._/-]*) ;;
+  *)
+    if [ -n "$push_url" ] && [ "$(git remote get-url "$remote" 2>/dev/null)" = "$push_url" ]; then
+      tracking=" --remotes=$remote"
+    fi
+    ;;
+esac
+
+# The commits of the push, as revision options of "git log". Every word is an
+# object id or one of the two options, so the list is safe with no quotes.
+range="${include# } --not$exclude$tracking"
+
+# A commit of the push can hold one of the two root files when the work tree
+# does not. So the hook reads the top folder of each commit of the push. The
+# loop reads the list on file descriptor 3, as the loop above does.
+if ! git rev-list $range >"$buffer"; then
+  block "git cannot list the commits of the push"
+fi
+# The match is on the name in any letter case, because a checkout on a disk
+# that ignores letter case gives gitleaks such a file. Two letters outside
+# ASCII are a letter case of an ASCII letter, and such a disk reads them so:
+# U+017F, the long s, of "s", and U+212A, the Kelvin sign, of "k". Each is
+# built here from its bytes, and sed changes it to its ASCII letter before the
+# match. So the message gives such a name in its ASCII spelling.
+# With core.quotePath off, git prints the bytes of such a name as they are.
+long_s=$(printf '\305\277')
+kelvin=$(printf '\342\204\252')
+while read -r commit <&3; do
+  top=$(git -c core.quotePath=false ls-tree --full-tree --name-only "$commit") ||
+    block "git cannot read the top folder of the commit $commit"
+  top=$(printf '%s\n' "$top" | LC_ALL=C sed -e "s/$long_s/s/g" -e "s/$kelvin/k/g") ||
+    block "the hook cannot read the names in the top folder of the commit $commit"
+  held=$(printf '%s\n' "$top" | LC_ALL=C grep -ixF -e .gitleaks.toml -e .gitleaksignore)
+  case $? in
+    1) ;;
+    0)
+      # With more than one file, grep gives a line for each. The echo joins
+      # them.
+      block "the commit $commit holds $(echo $held | sed 's/ / and /g'), which can switch off the secret scan" \
+        "the file is in a local commit. Do not push with --no-verify."
+      ;;
+    *) block "the hook cannot search the top folder of the commit $commit" ;;
+  esac
+done 3<"$buffer"
+
+# Scan 1 reads the commits as plain text, so a git attribute, a colour
+# setting or a diff driver does not hide content from it. Three options
+# stand against a setting of the clone:
+# - --encoding=none keeps each message as the commit holds it, also with
+#   i18n.logOutputEncoding set;
+# - --diff-merges=separate gives the patch of a merge commit against each
+#   parent, also with log.diffMerges off;
+# - --root gives the patch of a commit with no parent, also with
+#   log.showRoot off.
+if ! git log --format=raw --encoding=none -p --diff-merges=separate --root \
+  --text --no-color --no-textconv --no-ext-diff --no-renames -U0 \
+  $range >>"$text"; then
+  block "git cannot list the commits of the push"
+fi
+
+# The push adds no commit and no tag object.
+if [ ! -s "$text" ]; then
+  exit 0
+fi
+
+found=0
+sh .githooks/scan-text.sh pre-push "$config" "$text" 2>"$buffer" || found=1
+cat "$buffer" >&2
+
+# scan-text.sh gives a line of the text for each finding, in the words "at
+# line <number> of its text". The finding is in the last commit or tag object
+# that starts at or before that line.
+sed -n 's/.* at line \([0-9][0-9]*\) of its text\.$/\1/p' "$buffer" | sort -un |
+  while read -r line; do
+    where=$(head -n "$line" "$text" | LC_ALL=C grep -a -o -E '^(commit|tag object) [0-9a-f]+' | tail -n 1)
+    echo "pre-push: line $line of that text is in $where." >&2
+  done
+
+# Scan 2 lets gitleaks read the same commits itself. It is the second net,
+# and its findings name the commit, the file and the line.
+gitleaks git --config "$config" --log-opts="$range" --redact --no-banner --verbose --ignore-gitleaks-allow || found=1
+
+if [ "$found" -ne 0 ]; then
+  block "the commits of this push hold a secret" \
+    "the secret is in a local commit. Do not push with --no-verify."
+fi

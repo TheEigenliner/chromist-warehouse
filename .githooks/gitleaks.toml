@@ -1,0 +1,45 @@
+# The rules of the secret scan (plan.md section 7). Every scan of the hooks in
+# this folder receives this file by an explicit option.
+#
+# This file only adds rules. The hooks refuse it when it names an allow list
+# or a disabled rule, also in a comment. They also refuse the key that makes
+# the [extend] table load another config file, as a word in any place. So
+# this comment does not hold that word, and no rule below can use it. They
+# also refuse an escape that can spell a character (a backslash before "u",
+# "U" or "x") and a byte that is not printable ASCII, a tab or a newline. A
+# quoted key could spell an allow list with such an escape or with a letter
+# outside ASCII. Before every scan they also prove this file with a canary
+# scan (check-config.sh): gitleaks must find a Claude API key, which a
+# default rule covers, and one string for each rule below.
+#
+# A limit that stays. The default rules of gitleaks bring an allow list of
+# their own, for file names and for values. It stays in force, also for the
+# two rules below. gitleaks 8.30.1 holds the value pattern
+# (?i)^true|false|null$. It lets a secret pass when the secret holds "false",
+# starts with "true" or ends with "null", in any letter case. The name of
+# that list is two words here, because the hooks refuse this file when it
+# holds the name as one word.
+
+title = "Chromist Warehouse secret scan"
+
+[extend]
+useDefault = true
+
+# The password is six or more characters after the colon. A URL with no
+# password passes. The scheme is in any letter case and may carry a driver
+# suffix, as in postgresql+psycopg_async. The user name may be empty. The
+# password may hold a quote but does not start with one, so a string that
+# code joins around a variable passes.
+[[rules]]
+id = "postgres-url-password"
+description = "A Postgres URL with a password"
+regex = '''(?i)postgres(?:ql)?(?:\+[a-z0-9_]+)?://[^:/\s"'@]*:([^@\s"'][^@\s]{5,})@'''
+
+# Cloudflare's published test keys show two lengths: 24 characters for a site
+# key and 35 for a secret key. The rule needs 35 or more, so a site key
+# passes. The match can start anywhere, also directly after a letter. The
+# prefix is an assumption until a real key confirms it.
+[[rules]]
+id = "turnstile-secret-key"
+description = "A Turnstile secret key"
+regex = '''0x4AAAAAAA[A-Za-z0-9_-]{25,}'''
