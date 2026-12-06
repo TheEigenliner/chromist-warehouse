@@ -11,7 +11,13 @@
 
 `.claude/settings.json` denies the file tools access to the secret files that `.gitignore` lists. `.env.example` stays readable: in the deny list, its entry must stay after the `.env.*` entry.
 
-The same file denies one MCP tool: `mcp__neon__get_connection_string`. It is the tool of the Neon MCP server that returns a connection string. The entry depends on the server name `neon`. The owner approved it on 2026-12-04. No session has tested it live.
+The same file denies three MCP tools:
+
+- `mcp__neon__get_connection_string`. It is the tool of the Neon MCP server that returns a connection string. The entry depends on the server name `neon`. The owner approved it on 2026-12-04. No session has tested it live.
+- `mcp__cloudflare__execute`. It is the tool of the Cloudflare MCP server that runs any call against the Cloudflare API. A call to an endpoint that makes or returns a token gives that token back.
+- `mcp__cloudflare__whoami`. It returns the account id of the connection.
+
+The two Cloudflare entries depend on the server name `cloudflare`. The owner approved them on 2026-12-06. On that day the app removed both tools from a running session, right after the change. No session has seen a refused call. The tools `docs` and `search` of the Cloudflare server stay usable.
 
 A test on 2026-11-30 (Claude Code 2.1.303), in a session at the repository root, showed what the deny rule stops:
 

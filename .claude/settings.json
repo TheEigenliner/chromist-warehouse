@@ -12,7 +12,9 @@
       "Read(*.p12)",
       "Read(*.pfx)",
       "Read(secrets.json)",
-      "mcp__neon__get_connection_string"
+      "mcp__neon__get_connection_string",
+      "mcp__cloudflare__execute",
+      "mcp__cloudflare__whoami"
     ]
   }
 }
