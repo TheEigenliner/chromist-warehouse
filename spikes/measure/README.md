@@ -123,6 +123,14 @@ For each path the summary also counts the responses that are no hello answer, by
 
 The script judges no card request and no dashboard figure.
 
+## The run of M0-3
+
+The slice tracks the results file of its one measurement run, of 2026-12-06: `results/run-20261206T024405Z.jsonl`. The [spike-results note](../../docs/research/spike-results.md) gives its figures, each with pass or fail. This command prints the summary of that run again:
+
+```bash
+uv run python measure.py --summary results/run-20261206T024405Z.jsonl
+```
+
 ## The files
 
 | File | What it holds |
