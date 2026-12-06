@@ -1,9 +1,8 @@
 """A work copy of this folder, outside the repository.
 
-pywrangler writes two folders beside `pyproject.toml`: `python_modules/`
-and `.venv-workers/`. The `.gitignore` of the repository lists neither. So
-every run of pywrangler happens in a copy of this folder, and the
-repository stays clean.
+The checks break a bundled library, so the Worker must name the failed
+import. They do that in a copy of this folder, and never in the folder
+itself: a deploy from this folder then always bundles whole libraries.
 
     uv run python workcopy.py <new folder outside the repository>
 """

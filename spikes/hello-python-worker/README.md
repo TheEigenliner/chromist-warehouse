@@ -21,23 +21,17 @@ The Worker answers `GET /hello` with the hello contract of the spec, and `path` 
 | `workers-runtime-sdk`, which holds the `workers` module of `src/main.py` | `pyproject.toml`, group `dev` | `uv.lock` and `pylock.toml` |
 | FastAPI and the Anthropic SDK, as `pywrangler` bundles them for Pyodide | `pyproject.toml` | `pylock.toml` |
 
-`pywrangler sync` writes `pylock.toml` when the file does not exist. Later runs keep its versions. `pywrangler sync --upgrade` makes it again. Both run in a work copy (see the next section), so a new `pylock.toml` is then copied by hand from the work copy to this folder.
+`pywrangler sync` writes `pylock.toml` when the file does not exist. Later runs keep its versions. `pywrangler sync --upgrade` makes it again.
 
-## Every tool run happens in a work copy
-
-`pywrangler` writes two folders beside `pyproject.toml`: `python_modules/` and `.venv-workers/`. The `.gitignore` of the repository lists neither. So no command of `pywrangler` runs in this folder. `workcopy.py` copies the folder to a place outside the repository and installs the tools there, each from its lock file. It leaves out the tool folders and every secret file that the `.gitignore` of the repository names.
-
-The commands need `uv` and Node. The first one runs in this folder.
-
-```bash
-uv run python workcopy.py /tmp/hello-python-worker
-```
+`pywrangler` writes two folders beside `pyproject.toml`: `python_modules/` for the bundled libraries, and `.venv-workers/`. wrangler writes `.wrangler/`. The `.gitignore` of the repository lists all three.
 
 ## Run it on the laptop
 
-In the work copy:
+The commands run in this folder. They need `uv` and Node.
 
 ```bash
+uv sync --locked
+npm ci
 uv run pywrangler dev
 ```
 
@@ -49,19 +43,15 @@ curl http://localhost:8787/hello
 
 ## Run the checks
 
-In this folder:
-
 ```bash
 uv run pytest
 ```
 
-The checks make their own work copy in a temporary folder. They start the Worker with `pywrangler dev` as a real process and call `GET /hello` over HTTP. Three checks break a bundled library in the work copy, so the Worker must name the failed import. The checks take about one minute.
+The checks start the Worker with `pywrangler dev` as a real process and call `GET /hello` over HTTP. Three checks break a bundled library, so the Worker must name the failed import. A broken library must never reach a deploy. So the checks do not run the tool in this folder: `workcopy.py` copies the folder to a temporary place outside the repository and installs the tools there, each from its lock file. The copy leaves out the tool folders and every secret file that the `.gitignore` of the repository names. The checks take about one minute.
 
 ## Deploy
 
 The deploy needs the sign-in of the owner to Cloudflare (`wrangler login`). The token of the sign-in sits in wrangler's own config, outside the repository. Nobody reads, prints or copies it.
-
-In a new work copy:
 
 ```bash
 uv run pywrangler deploy
@@ -75,5 +65,5 @@ The public address is `https://hello-python-worker.chromist-warehouse.workers.de
 |---|---|
 | `src/main.py` | The Worker |
 | `wrangler.jsonc` | The name of the Worker, its entry file and its compatibility date |
-| `workcopy.py` | The step that makes a work copy |
+| `workcopy.py` | The step that makes a work copy for the checks |
 | `tests/test_hello.py` | The checks at `GET /hello` |

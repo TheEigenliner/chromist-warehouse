@@ -2,7 +2,7 @@
 
 Each test starts the Worker with the local tool, `pywrangler dev`, as a real
 process, and reads only what the Worker answers. The tool runs in a work copy
-of this folder, outside the repository.
+of this folder, outside the repository, because some tests break a library.
 """
 
 import json
@@ -233,7 +233,7 @@ def test_the_service_has_one_endpoint_only(worker: str) -> None:
 
 
 def test_a_work_copy_inside_the_repository_is_refused() -> None:
-    # The tools write folders that `.gitignore` does not list.
+    # A copy inside the repository would be a second, untracked Worker folder.
     inside = Path(__file__).resolve().parent.parent / "work-copy"
 
     with pytest.raises(ValueError):
