@@ -1,0 +1,34 @@
+[project]
+name = "hello-python-worker"
+version = "0.0.0"
+description = "M0-3 spike: the hello service of path 2 (a Python Worker). Throwaway code."
+# The Worker runs on Pyodide, and the compatibility date of wrangler.jsonc
+# chooses its Python version. This range is for the tools on the laptop.
+requires-python = ">=3.13"
+# pywrangler bundles these two libraries with the Worker.
+dependencies = [
+    "anthropic>=2.17.0",
+    "fastapi>=0.165.1",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+# No cache folder: the spike must create no folder that .gitignore does not list.
+addopts = "-p no:cacheprovider"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    # pywrangler needs uv 0.13.4 or later. This entry gives it one, so the
+    # deploy does not depend on the uv of the laptop.
+    "uv>=0.13.4",
+    # workers-py holds pywrangler, the deploy tool of a Python Worker.
+    "workers-py>=1.17.9",
+    # workers-runtime-sdk holds the `workers` module that src/main.py imports.
+    # pywrangler bundles it with the Worker.
+    "workers-runtime-sdk>=1.9.7",
+]

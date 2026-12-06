@@ -1,0 +1,8 @@
+{
+  "name": "hello-python-worker",
+  "private": true,
+  "description": "M0-3 spike: the hello service of path 2. pywrangler starts this wrangler.",
+  "devDependencies": {
+    "wrangler": "^4.171.0"
+  }
+}
