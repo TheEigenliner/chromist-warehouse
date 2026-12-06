@@ -7,7 +7,7 @@ This note answers spike question 5 of [plan.md](../../plan.md) section 10: does 
 - **The card results** are the owner's report of 2026-12-04, from the owner's signups. The assistant created the Neon project with the Neon CLI, after the owner's sign-in, and that command met no card request.
 - **The limits** were read on 2026-12-04 from each provider's own page. The assistant drafted them. No limit is copied from the older [hosting research](./hosting-free-tiers.md).
 - **The owner's check.** The owner checked each row of the table and said so on 2026-12-04.
-- **The changes of M0-3.** On 2026-12-07 the Cloudflare row and the Render row gained the card results and the resources of slice M0-3 ([spec](../specs/m0-3-hello-endpoint-and-cold-start.md)). They date from 2026-12-06. The assistant filled the form of the Render web service in the owner's signed-in browser, and it ran each deploy of the two Workers after the owner's sign-in. No step showed a card request, and nobody entered a card.
+- **The changes of M0-3.** On 2026-12-07 the Cloudflare row and the Render row gained the card results and the resources of slice M0-3 ([spec](../specs/m0-3-hello-endpoint-and-cold-start.md)). They date from 2026-12-06. The assistant filled the form of the Render web service in the owner's signed-in browser, and it ran each deploy of the two Workers after the owner's sign-in. No step showed a card request, and nobody entered a card. The owner checked the two changed rows and said so on 2026-12-07.
 
 ## Summary
 
