@@ -38,6 +38,10 @@ No answer carries a response header or an id of the Claude API. The Worker write
 
 When FastAPI cannot be imported, the Worker answers `/hello` only, and both stream routes get HTTP 404.
 
+## Workers Logs
+
+`wrangler.jsonc` turns the observability setting on, with invocation logs for every invocation. The CPU reading of M0-4 needs them: an invocation log holds the CPU time of the invocation. The setting takes effect with the next deploy.
+
 ## What differs from path 1
 
 - **The start of an instance.** Cloudflare runs the top level of `src/main.py` once, at deploy time, and keeps a snapshot of the memory ([how Python Workers work](https://developers.cloudflare.com/workers/languages/python/how-python-workers-work/), read on 2026-12-06). The runtime gives no randomness at the top level: `uuid.uuid4()` there stops the Worker with an `OSError`. The clock at the top level reads zero. So the Worker makes `instance_id` and the start time at the first request of an isolate. `uptime_s` is the time since that first request. For the same reason the Worker makes the client of the SDK inside a call of the Claude stream, and never at the top level.
@@ -128,7 +132,7 @@ The owner places `ANTHROPIC_API_KEY` as a Worker secret, in a later step of the 
 | `src/claude_stream.py` | The one request to the Claude API, and the reading of the key |
 | `src/sdk_transport.py` | The HTTP transport that the SDK gets |
 | `src/stream_events.py` | The form of an event, and the timed stream |
-| `wrangler.jsonc` | The name of the Worker, its entry file and its compatibility date |
+| `wrangler.jsonc` | The name of the Worker, its entry file, its compatibility date and the observability setting |
 | `workcopy.py` | The step that makes a work copy for the checks |
 | `tests/conftest.py` | The one work copy that the checks share |
 | `tests/test_hello.py` | The checks at `GET /hello` |
