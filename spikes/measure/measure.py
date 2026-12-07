@@ -51,11 +51,11 @@ class Settings:
 DEFAULTS = Settings()
 
 
-def _now() -> str:
+def now() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-class _Results:
+class Results:
     """The results file. Each line is on the disk before the next request."""
 
     def __init__(self, results_file: Path) -> None:
@@ -71,7 +71,7 @@ class _Results:
 
 
 def _ask_and_record(
-    results: _Results,
+    results: Results,
     path: str,
     address: str,
     position: dict,
@@ -83,7 +83,7 @@ def _ask_and_record(
     `before_ms` is the time of the run before this request. So `hello_ms`
     counts from the first request of the run until the whole hello answer.
     """
-    requested_at = _now()
+    requested_at = now()
     record = ask(address, path, timeout_s)
     hello_ms = round(before_ms + record["request_ms"], 1) if record["hello"] else None
     line = {"time": requested_at, **position, "path": path, **record}
@@ -93,7 +93,7 @@ def _ask_and_record(
 
 
 def _run_after_idle(
-    results: _Results, settings: Settings, attempt: int, path: str, address: str
+    results: Results, settings: Settings, attempt: int, path: str, address: str
 ) -> list[dict]:
     """Make the run of one attempt on one path. Give its recorded lines.
 
@@ -121,7 +121,7 @@ def _run_after_idle(
         time.sleep(next_at - time.monotonic())
 
 
-def _burst(results: _Results, settings: Settings, path: str, address: str) -> None:
+def _burst(results: Results, settings: Settings, path: str, address: str) -> None:
     """Send the warm burst to one path: requests in a row, each one recorded.
 
     A request of the burst is its own run, and the script does not ask again.
@@ -140,7 +140,7 @@ def measure(
         for path, address in ((PATH_1, settings.path_1), (PATH_2, settings.path_2))
         if address is not None
     ]
-    results = _Results(results_file)
+    results = Results(results_file)
     try:
         valid_cold_runs = 0
         for attempt in range(1, settings.max_attempts + 1):
@@ -237,7 +237,7 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _is_usable(address: str) -> bool:
+def is_usable(address: str) -> bool:
     """Say whether an address is one that the script can ask.
 
     A bad address must not wait until the first request, which comes after
@@ -267,7 +267,7 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         address = getattr(arguments, name)
         if address is None:
             continue
-        usable = _is_usable(address)
+        usable = is_usable(address)
         if not usable:
             parser.error(f"--{name} must be an http or https address")
     if arguments.idle_minutes < 0:

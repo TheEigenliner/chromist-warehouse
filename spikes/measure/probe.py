@@ -32,15 +32,15 @@ RECORDED_HELLO_FIELDS = (
 MAX_BODY_BYTES = 1_000_000
 
 
-def _ms_since(started: float) -> float:
+def ms_since(started: float) -> float:
     return round((time.monotonic() - started) * 1000, 1)
 
 
-def _seconds_left(deadline: float) -> float:
+def seconds_left(deadline: float) -> float:
     return max(deadline - time.monotonic(), 0.001)
 
 
-def _upstream_ms(text: str | None) -> int | float | None:
+def upstream_ms(text: str | None) -> int | float | None:
     """Read the value of `x-upstream-ms`. Anything but a number gives `None`."""
     try:
         value = float(text) if text is not None else None
@@ -55,7 +55,7 @@ def _is_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _hello_answer(status: int, body: bytes, hello_path: str) -> dict | None:
+def hello_answer(status: int, body: bytes, hello_path: str) -> dict | None:
     """Give the body when the response is a hello answer of this path."""
     if status != 200:
         return None
@@ -108,7 +108,7 @@ def _cloudflare_error(body: bytes) -> int | None:
     return None
 
 
-def _kind_of_other_response(status: int, body: bytes) -> tuple[str, int | None]:
+def kind_of_other_response(status: int, body: bytes) -> tuple[str, int | None]:
     """Name a response that is not a hello answer. Give the Cloudflare code."""
     # A code of Cloudflare counts only on an error status.
     cf_error = _cloudflare_error(body) if status >= 400 else None
@@ -123,7 +123,7 @@ def _kind_of_other_response(status: int, body: bytes) -> tuple[str, int | None]:
     return "other-body", None
 
 
-def _read_body(
+def read_body(
     response: http.client.HTTPResponse, sock: socket.socket, deadline: float
 ) -> bytes:
     """Read the body, and stop at the deadline of the whole request."""
@@ -133,7 +133,7 @@ def _read_body(
     while size < MAX_BODY_BYTES and not response.isclosed():
         if time.monotonic() >= deadline:
             raise TimeoutError
-        sock.settimeout(_seconds_left(deadline))
+        sock.settimeout(seconds_left(deadline))
         chunk = response.read1(65_536)
         if not chunk:
             break
@@ -169,7 +169,7 @@ def ask(address: str, path: str, timeout_s: float) -> dict:
     deadline = started + timeout_s
     connection = None
     try:
-        connection = connection_class(target.netloc, timeout=_seconds_left(deadline))
+        connection = connection_class(target.netloc, timeout=seconds_left(deadline))
         connection.request(
             "GET",
             target.path.rstrip("/") + "/hello",
@@ -179,20 +179,20 @@ def ask(address: str, path: str, timeout_s: float) -> dict:
         # whole request holds for the connect and for the body. A server
         # that sends its headers very slowly can still pass it.
         sock = connection.sock
-        sock.settimeout(_seconds_left(deadline))
+        sock.settimeout(seconds_left(deadline))
         response = connection.getresponse()
         record["status"] = response.status
-        record["first_response_ms"] = _ms_since(started)
-        record["x_upstream_ms"] = _upstream_ms(response.getheader("x-upstream-ms"))
-        body = _read_body(response, sock, deadline)
-        answer = _hello_answer(response.status, body, HELLO_PATHS[path])
+        record["first_response_ms"] = ms_since(started)
+        record["x_upstream_ms"] = upstream_ms(response.getheader("x-upstream-ms"))
+        body = read_body(response, sock, deadline)
+        answer = hello_answer(response.status, body, HELLO_PATHS[path])
         if answer is not None:
             record["kind"] = "hello"
             record["hello"] = True
             for name in RECORDED_HELLO_FIELDS:
                 record[name] = answer[name]
         else:
-            record["kind"], record["cf_error"] = _kind_of_other_response(
+            record["kind"], record["cf_error"] = kind_of_other_response(
                 response.status, body
             )
     except TimeoutError:
@@ -206,5 +206,5 @@ def ask(address: str, path: str, timeout_s: float) -> dict:
     finally:
         if connection is not None:
             connection.close()
-    record["request_ms"] = _ms_since(started)
+    record["request_ms"] = ms_since(started)
     return record
