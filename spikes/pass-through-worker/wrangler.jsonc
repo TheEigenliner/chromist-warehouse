@@ -8,6 +8,15 @@
   "workers_dev": true,
   "preview_urls": false,
   "send_metrics": false,
+  // Workers Logs are on, for the CPU reading of M0-4. An invocation log
+  // holds the CPU time of the invocation. Every invocation is logged.
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "invocation_logs": true,
+      "head_sampling_rate": 1
+    }
+  },
   "vars": {
     // The one upstream of the Worker: the Render service. It is a plain
     // setting and not a secret. No part of a request can choose or change

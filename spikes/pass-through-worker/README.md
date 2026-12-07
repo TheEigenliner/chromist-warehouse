@@ -30,6 +30,10 @@ The upstream request is a new request. It carries the `Accept` header of the req
 
 A header that names another address, such as `X-Forwarded-Host`, gets no HTTP 404. The Worker ignores it, and the request goes to the fixed upstream. A header or a body that names another prompt, model or token cap never reaches the Render service.
 
+## Workers Logs
+
+`wrangler.jsonc` turns the observability setting on, with invocation logs for every invocation. The CPU reading of M0-4 needs them: an invocation log holds the CPU time of the invocation. The setting takes effect with the next deploy. The Worker writes no log line of its own.
+
 ## Run it on the laptop
 
 The commands run in this folder. They need Node 22 or later.
@@ -90,7 +94,7 @@ All three are development dependencies in `package.json`, and `package-lock.json
 | File | What it holds |
 |---|---|
 | `src/index.js` | The Worker |
-| `wrangler.jsonc` | The name of the Worker, its compatibility date and the upstream |
+| `wrangler.jsonc` | The name of the Worker, its compatibility date, the observability setting and the upstream |
 | `jsconfig.json` | The settings of the type check |
 | `tests/harness.js` | The local units of the checks, and the reader of a stream |
 | `tests/pass-through.test.js` | The checks of M0-3, on `GET /hello` |
