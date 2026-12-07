@@ -1,18 +1,26 @@
 // @ts-check
 
-// The pass-through Worker of path 1. M0-3 spike, throwaway code.
+// The pass-through Worker of path 1. Spike of M0-3 and M0-4, throwaway code.
 //
-// It answers `GET /hello` with the answer of the Render service's
-// `GET /hello`, and adds the header `x-upstream-ms`. It refuses every
-// other request with HTTP 404 and makes no upstream request for it. It
-// reads no key and no secret.
+// It answers three requests with the answer of the Render service to the
+// same request: `GET /hello`, `GET /stream/timed` and `GET /stream/claude`.
+// It adds the header `x-upstream-ms`. It hands the body on as a stream, and
+// it reads no event and changes none. It refuses every other request with
+// HTTP 404 and makes no upstream request for it.
+//
+// It reads no key and no secret, and it never calls the Claude API. Its
+// one upstream request goes to the Render service.
 
 /**
  * @typedef {object} Env
- * @property {string} UPSTREAM_HELLO_URL The one upstream address. It is a
- *   fixed setting of the Worker (`wrangler.jsonc`), and no request reads
- *   or changes it.
+ * @property {string} UPSTREAM_ORIGIN The one upstream: the scheme and the
+ *   host of the Render service. It is a fixed setting of the Worker
+ *   (`wrangler.jsonc`), and no request reads or changes it.
  */
+
+// The three routes. The Worker forwards each to the same path of the
+// upstream. The upstream path is always one of these three texts.
+const ROUTES = new Set(["/hello", "/stream/timed", "/stream/claude"]);
 
 export default {
   /**
@@ -21,10 +29,11 @@ export default {
    * @returns {Promise<Response>}
    */
   async fetch(request, env) {
-    // A query string is refused too: it is the one part of a `GET /hello`
-    // request line that could name another address.
+    // A query string is refused too: it is the one part of the request
+    // line of a route that could name another address, or another prompt,
+    // model or cap for the call to the Claude API.
     const { pathname, search } = new URL(request.url);
-    if (request.method !== "GET" || pathname !== "/hello" || search !== "") {
+    if (request.method !== "GET" || !ROUTES.has(pathname) || search !== "") {
       return new Response("Not Found", { status: 404 });
     }
 
@@ -42,9 +51,13 @@ export default {
     // redirect comes back as it is, because a followed redirect is a
     // second request, to an address that the upstream chooses.
     const askedAt = Date.now();
-    const upstream = await fetch(env.UPSTREAM_HELLO_URL, { headers, redirect: "manual" });
+    const upstream = await fetch(new URL(pathname, env.UPSTREAM_ORIGIN), {
+      headers,
+      redirect: "manual",
+    });
     // The wait ends when the status and the headers of the upstream
-    // answer arrive. The body then streams through.
+    // answer arrive. The body then streams through, and the Worker never
+    // reads it.
     const waitedMs = Date.now() - askedAt;
 
     const answer = new Response(upstream.body, upstream);

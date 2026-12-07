@@ -9,8 +9,9 @@
   "preview_urls": false,
   "send_metrics": false,
   "vars": {
-    // The one upstream address of the Worker. It is a plain setting and
-    // not a secret. No part of a request can choose or change it.
-    "UPSTREAM_HELLO_URL": "https://chromist-warehouse-spike.onrender.com/hello"
+    // The one upstream of the Worker: the Render service. It is a plain
+    // setting and not a secret. No part of a request can choose or change
+    // it. The Worker adds one of its three fixed paths to it.
+    "UPSTREAM_ORIGIN": "https://chromist-warehouse-spike.onrender.com"
   }
 }

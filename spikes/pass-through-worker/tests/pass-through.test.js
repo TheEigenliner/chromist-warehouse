@@ -23,7 +23,7 @@ before(async () => {
   hello = await startHelloService();
   upstream = await startUpstream(hello.url);
   other = await startOtherAddress();
-  worker = await startWorker(`${upstream.url}/hello`);
+  worker = await startWorker(upstream.url);
 });
 
 after(async () => {

@@ -14,8 +14,20 @@ import { fileURLToPath } from "node:url";
 
 const WORKER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HELLO_RENDER_DIR = path.resolve(WORKER_DIR, "..", "hello-render");
+const STUB_API_DIR = path.resolve(WORKER_DIR, "..", "stub-claude-api");
 const START_TIMEOUT_MS = 90_000;
 const STOP_TIMEOUT_MS = 10_000;
+
+// The environment of a local unit: the environment of the test process with
+// no setting of the Anthropic SDK. A key or a base address from the owner's
+// shell must not reach a unit, so no check can call the real API.
+function unitEnv(extra = {}) {
+  const env = { ...process.env };
+  for (const name of Object.keys(env)) {
+    if (name.startsWith("ANTHROPIC_")) delete env[name];
+  }
+  return { ...env, ...extra };
+}
 
 async function freePort() {
   const server = net.createServer();
@@ -107,14 +119,55 @@ async function tcpConnects(port) {
 }
 
 /**
+ * Start the stub API as a real process. It stands at the base address of
+ * the Claude API, behind the hello service. `gapMs` is the gap between two
+ * text deltas of its recorded stream.
+ */
+export async function startStubApi(gapMs) {
+  const proc = startProcess(
+    "uv",
+    ["run", "--locked", "python", "stub_api.py", "--port", "0", "--gap-ms", String(gapMs)],
+    { cwd: STUB_API_DIR, env: unitEnv() },
+  );
+  // The stub prints one line when it listens: the port that it got. `uv`
+  // can write lines of its own before it, so the wait reads each line.
+  /** @type {number | null} */
+  let port = null;
+  await waitUntil(proc, "the stub API", async () => {
+    for (const line of proc.output().split("\n").slice(0, -1)) {
+      try {
+        const listening = JSON.parse(line);
+        if (Number.isInteger(listening?.port)) port = listening.port;
+      } catch {
+        // The line is not the line of the stub.
+      }
+    }
+    return port !== null;
+  });
+  const url = `http://127.0.0.1:${port}`;
+  return {
+    url,
+    /** Every request that the stub got, in order. */
+    async requests() {
+      const answer = await fetch(`${url}/_stub/requests`);
+      return (await answer.json()).requests;
+    },
+    stop: proc.stop,
+  };
+}
+
+/**
  * Start the hello service of path 1 as a real process.
  * The wait is a plain TCP connect, so it adds nothing to `request_count`.
+ *
+ * `settings` goes into the environment of the service process only: the
+ * address of the stub API and a stub key, for the Claude stream.
  */
-export async function startHelloService() {
+export async function startHelloService(settings = {}) {
   const port = await freePort();
   const proc = startProcess("uv", ["run", "--locked", "python", "main.py"], {
     cwd: HELLO_RENDER_DIR,
-    env: { ...process.env, PORT: String(port), HELLO_BIND_HOST: "127.0.0.1" },
+    env: unitEnv({ ...settings, PORT: String(port), HELLO_BIND_HOST: "127.0.0.1" }),
   });
   await waitUntil(proc, "the hello service", () => tcpConnects(port));
   return { url: `http://127.0.0.1:${port}`, stop: proc.stop };
@@ -122,7 +175,9 @@ export async function startHelloService() {
 
 /**
  * Start the upstream address of the Worker: a server that records every
- * request that it gets and then passes it to the hello service.
+ * request that it gets and then passes it to the hello service. It hands
+ * the body on chunk by chunk, so a stream of the hello service reaches the
+ * Worker as a stream.
  *
  * `answerNextWith` replaces the answer of the next request, so a check
  * can show the Worker an upstream that is slow, that fails or that
@@ -150,16 +205,26 @@ export async function startUpstream(helloUrl) {
     try {
       const headers = req.headers.accept ? { accept: req.headers.accept } : {};
       const answer = await fetch(helloUrl + req.url, { method: req.method, headers });
-      lastBody = Buffer.from(await answer.arrayBuffer());
-      res.writeHead(answer.status, {
+      /** @type {Record<string, string>} */
+      const relayed = {
         "content-type": answer.headers.get("content-type") ?? "application/octet-stream",
-      });
-      res.end(lastBody);
+      };
+      const cacheControl = answer.headers.get("cache-control");
+      if (cacheControl !== null) relayed["cache-control"] = cacheControl;
+      res.writeHead(answer.status, relayed);
+      const chunks = [];
+      for await (const chunk of answer.body ?? []) {
+        chunks.push(chunk);
+        res.write(chunk);
+      }
+      lastBody = Buffer.concat(chunks);
+      res.end();
     } catch (error) {
-      // The hello service gave no answer. The check then fails on this
-      // status, and no request hangs.
+      // The hello service gave no answer, or its answer broke. The check
+      // then fails on this status or on the short body, and no request
+      // hangs.
       lastBody = Buffer.from(`the hello service gave no answer: ${error}`);
-      res.writeHead(502, { "content-type": "text/plain" });
+      if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" });
       res.end(lastBody);
     }
   });
@@ -190,10 +255,10 @@ export async function startOtherAddress() {
 
 /**
  * Start the Worker with `wrangler dev`, as a real process. `--var`
- * replaces the fixed upstream address of `wrangler.jsonc` with a local
- * one. No request does this: only the one who starts the Worker can.
+ * replaces the fixed upstream of `wrangler.jsonc` with a local one. No
+ * request does this: only the one who starts the Worker can.
  */
-export async function startWorker(upstreamHelloUrl) {
+export async function startWorker(upstreamOrigin) {
   const port = await freePort();
   const inspectorPort = await freePort();
   const proc = startProcess(
@@ -209,9 +274,9 @@ export async function startWorker(upstreamHelloUrl) {
       String(inspectorPort),
       "--show-interactive-dev-session=false",
       "--var",
-      `UPSTREAM_HELLO_URL:${upstreamHelloUrl}`,
+      `UPSTREAM_ORIGIN:${upstreamOrigin}`,
     ],
-    { cwd: WORKER_DIR, env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" } },
+    { cwd: WORKER_DIR, env: unitEnv({ WRANGLER_SEND_METRICS: "false", CI: "1" }) },
   );
   const url = `http://127.0.0.1:${port}`;
   // The readiness request uses a path that the Worker refuses, so it
@@ -226,4 +291,51 @@ export async function startWorker(upstreamHelloUrl) {
     }
   });
   return { url, stop: proc.stop };
+}
+
+/**
+ * Send one GET request and read the answer as it arrives. Each event of a
+ * stream of server-sent events gets the milliseconds from the start of the
+ * request to the arrival of its data line.
+ *
+ * The request asks for no compression and reads the bytes of the socket
+ * as they come, so the arrival times are the times at the client.
+ */
+export async function readStream(url, headers = {}) {
+  const startedAt = performance.now();
+  const req = http.get(url, { headers, agent: false });
+  const [res] = await once(req, "response");
+  /** @type {{ name: string, data: any, atMs: number }[]} */
+  const events = [];
+  const chunks = [];
+  // A character of more than one byte can sit in two chunks.
+  const decoder = new TextDecoder();
+  let pending = "";
+  /** @type {string | null} */
+  let eventName = null;
+  res.on("data", (chunk) => {
+    const atMs = performance.now() - startedAt;
+    chunks.push(chunk);
+    pending += decoder.decode(chunk, { stream: true });
+    const lines = pending.split("\n");
+    pending = lines.pop() ?? "";
+    for (const line of lines) {
+      const text = line.replace(/\r$/, "");
+      if (text.startsWith("event:")) {
+        eventName = text.slice("event:".length).trim();
+      } else if (text.startsWith("data:") && eventName !== null) {
+        events.push({ name: eventName, data: JSON.parse(text.slice("data:".length)), atMs });
+        eventName = null;
+      }
+    }
+  });
+  await once(res, "end");
+  return {
+    status: res.statusCode,
+    headers: res.headers,
+    body: Buffer.concat(chunks),
+    events,
+    names: () => events.map((event) => event.name),
+    named: (name) => events.filter((event) => event.name === name),
+  };
 }

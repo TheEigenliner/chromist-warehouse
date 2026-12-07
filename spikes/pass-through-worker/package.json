@@ -1,13 +1,13 @@
 {
   "name": "pass-through-worker",
   "private": true,
-  "description": "M0-3 spike: the pass-through Worker in front of the Render service.",
+  "description": "M0-3 and M0-4 spike: the pass-through Worker in front of the Render service.",
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test \"tests/*.test.js\"",
+    "test": "node --test --test-concurrency=1 \"tests/*.test.js\"",
     "typecheck": "tsc --project jsconfig.json"
   },
   "devDependencies": {
