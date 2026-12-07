@@ -19,7 +19,9 @@ CLAUDE.local.md
 # Local tool folders.
 .wrangler/
 .venv/
+.venv-workers/
 node_modules/
+python_modules/
 __pycache__/
 
 # Operating system files.

@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The name is part of the public address. It holds no personal data.
+  "name": "hello-python-worker",
+  "main": "src/main.py",
+  // The date chooses the Python version of the runtime.
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["python_workers"],
+  // One public address only: the workers.dev address, with no preview address.
+  "workers_dev": true,
+  "preview_urls": false,
+  "send_metrics": false
+}

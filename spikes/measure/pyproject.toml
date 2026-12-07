@@ -1,0 +1,21 @@
+[project]
+name = "measure"
+version = "0.0.0"
+description = "M0-3 spike: the measurement script of the hello services. Throwaway code."
+requires-python = "==3.13.*"
+# The script uses the standard library only.
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+# No cache folder: the spike must create no folder that .gitignore does not list.
+addopts = "-p no:cacheprovider"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
