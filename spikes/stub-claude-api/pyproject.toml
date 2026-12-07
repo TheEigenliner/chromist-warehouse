@@ -1,0 +1,21 @@
+[project]
+name = "stub-claude-api"
+version = "0.0.0"
+description = "M0-4 spike: a stub of the Claude API for the local checks. Test code, throwaway."
+requires-python = "==3.13.*"
+# The stub and its helpers use the standard library only.
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+# No cache folder: the spike must create no folder that .gitignore does not list.
+addopts = "-p no:cacheprovider"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
