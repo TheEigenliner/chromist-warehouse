@@ -15,6 +15,7 @@ import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 
@@ -56,13 +57,16 @@ def _wait_until_listening(proc: subprocess.Popen, port: int) -> None:
 
 @contextmanager
 def running_service(
-    shadow_dir: Path | None = None, extra_env: dict[str, str] | None = None
+    shadow_dir: Path | None = None,
+    extra_env: dict[str, str] | None = None,
+    output: BinaryIO | None = None,
 ) -> Iterator[str]:
     """Start one instance of the service and give its base URL.
 
     `shadow_dir` goes on the import path before the installed libraries,
     so a test can put a broken library in front of the real one.
-    `extra_env` adds variables that a host can set.
+    `extra_env` adds variables that a host can set. `output` gets what the
+    service writes to its standard output and to its standard error.
     """
     port = _free_port()
     # The host gives the port. The laptop binds to the loopback address only.
@@ -70,7 +74,13 @@ def running_service(
     env.update(extra_env or {})
     if shadow_dir is not None:
         env["PYTHONPATH"] = str(shadow_dir)
-    proc = subprocess.Popen([sys.executable, "main.py"], cwd=SERVICE_DIR, env=env)
+    proc = subprocess.Popen(
+        [sys.executable, "main.py"],
+        cwd=SERVICE_DIR,
+        env=env,
+        stdout=output,
+        stderr=subprocess.STDOUT if output is not None else None,
+    )
     try:
         _wait_until_listening(proc, port)
         yield f"http://127.0.0.1:{port}"

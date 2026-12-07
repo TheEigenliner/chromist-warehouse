@@ -1,9 +1,15 @@
-"""The hello service of path 1 (Render). M0-3 spike, throwaway code.
+"""The hello service of path 1 (Render). Spike of M0-3 and M0-4, throwaway code.
 
 It answers `GET /hello` with the hello contract of the M0-3 spec. It loads
-the planned libraries when it starts. It calls neither the Anthropic SDK
-nor psycopg, and it uses FastAPI only to route `/hello`. It reads no key
-and no secret, and it makes no request to another host.
+the planned libraries when it starts, and it never calls psycopg.
+
+It answers `GET /stream/timed` and `GET /stream/claude` with the stream
+contract of the M0-4 spec. The timed stream makes no request to another
+host. The Claude stream makes one fixed request to the Claude API with the
+Anthropic SDK. `claude_stream.py` holds that request and the reading of the
+key, and no other file of the service reads a key.
+
+The service writes no log line of its own.
 """
 
 import importlib
@@ -14,15 +20,20 @@ import platform
 import time
 import uuid
 
+# This import comes before the first import of the Anthropic SDK: it takes
+# every setting of the SDK but the two of the service out of the environment.
+from claude_stream import CallFailed, NoKey, open_claude_stream
 from rss import read_rss_bytes
+from stream_events import timed_stream
 
 STARTED_AT = time.monotonic()
 INSTANCE_ID = uuid.uuid4().hex
 # One process and one event loop, so a plain counter is safe.
 REQUEST_COUNTER = itertools.count(1)
 
-# The libraries that Telmi's service will need. The spike loads them and
-# calls none of them. FastAPI is the one exception: it routes `/hello`.
+# The libraries that Telmi's service will need. The spike loads them all.
+# It uses FastAPI for its routes and the Anthropic SDK for the Claude
+# stream, and it never calls psycopg.
 PLANNED_LIBRARIES = ("fastapi", "anthropic", "psycopg")
 
 
@@ -50,21 +61,64 @@ def _hello_body() -> dict:
     }
 
 
-def _fastapi_app():
-    from fastapi import FastAPI
+# The headers of a stream answer. The service sets no other header against
+# buffering or compression, so the run shows what the platforms do.
+STREAM_MEDIA_TYPE = "text/event-stream"
+STREAM_HEADERS = {"Cache-Control": "no-store"}
 
-    # One endpoint only: the pages of the API documentation are off.
+
+def _fastapi_app():
+    from fastapi import FastAPI, Request
+    from fastapi.responses import JSONResponse, StreamingResponse
+
+    # The pages of the API documentation are off.
     fastapi_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @fastapi_app.get("/hello")
     async def hello() -> dict:
         return _hello_body()
 
+    def not_found() -> JSONResponse:
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+
+    # The two stream routes read no query string, no body and no header of
+    # the request. A query string that is not empty gets HTTP 404.
+
+    @fastapi_app.get("/stream/timed")
+    async def stream_timed(request: Request):
+        if request.url.query:
+            return not_found()
+        return StreamingResponse(
+            timed_stream(), media_type=STREAM_MEDIA_TYPE, headers=STREAM_HEADERS
+        )
+
+    @fastapi_app.get("/stream/claude")
+    async def stream_claude(request: Request):
+        if request.url.query:
+            return not_found()
+        try:
+            events = await open_claude_stream()
+        except NoKey:
+            return JSONResponse({"error": "no-key"}, status_code=503)
+        except CallFailed as failure:
+            body = {
+                "error": "api-error",
+                "type": failure.error_type,
+                "status": failure.status,
+            }
+            return JSONResponse(body, status_code=502)
+        return StreamingResponse(
+            events, media_type=STREAM_MEDIA_TYPE, headers=STREAM_HEADERS
+        )
+
     return fastapi_app
 
 
 async def _plain_app(scope, receive, send) -> None:
-    """The same contract with no framework, for a failed import of FastAPI."""
+    """The hello contract with no framework, for a failed import of FastAPI.
+
+    It has no stream route: `/stream/timed` and `/stream/claude` get HTTP 404.
+    """
     if scope["type"] != "http":
         return
     found = scope["method"] == "GET" and scope["path"] == "/hello"

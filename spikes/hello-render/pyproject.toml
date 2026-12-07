@@ -1,7 +1,7 @@
 [project]
 name = "hello-render"
 version = "0.0.0"
-description = "M0-3 spike: the hello service of path 1 (Render). Throwaway code."
+description = "Spike of M0-3 and M0-4: the hello service of path 1 (Render). Throwaway code."
 requires-python = "==3.13.*"
 dependencies = [
     "anthropic>=2.17.0",
@@ -15,7 +15,8 @@ package = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]
+# The stub API and its helpers are test code that the units share.
+pythonpath = [".", "../stub-claude-api"]
 # No cache folder: the spike must create no folder that .gitignore does not list.
 addopts = "-p no:cacheprovider"
 
