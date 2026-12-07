@@ -1,7 +1,7 @@
 [project]
 name = "hello-python-worker"
 version = "0.0.0"
-description = "M0-3 spike: the hello service of path 2 (a Python Worker). Throwaway code."
+description = "Spike of M0-3 and M0-4: the hello service of path 2 (a Python Worker). Throwaway code."
 # The Worker runs on Pyodide, and the compatibility date of wrangler.jsonc
 # chooses its Python version. This range is for the tools on the laptop.
 requires-python = ">=3.13"
@@ -16,7 +16,8 @@ package = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]
+# The stub API and its helpers are test code that the units share.
+pythonpath = [".", "../stub-claude-api"]
 # No cache folder: the spike must create no folder that .gitignore does not list.
 addopts = "-p no:cacheprovider"
 

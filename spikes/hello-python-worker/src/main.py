@@ -1,9 +1,15 @@
-"""The hello service of path 2 (a Python Worker). M0-3 spike, throwaway code.
+"""The hello service of path 2 (a Python Worker). Spike of M0-3 and M0-4.
 
-It answers `GET /hello` with the hello contract of the M0-3 spec. It loads
-FastAPI and the Anthropic SDK. It never calls the Anthropic SDK, and it uses
-FastAPI only to route `/hello`. It reads no key, no secret and no binding,
-and it makes no request to another host.
+Throwaway code. It answers `GET /hello` with the hello contract of the M0-3
+spec. It loads FastAPI and the Anthropic SDK.
+
+It answers `GET /stream/timed` and `GET /stream/claude` with the stream
+contract of the M0-4 spec. The timed stream makes no request to another
+host. The Claude stream makes one fixed request to the Claude API with the
+Anthropic SDK. `claude_stream.py` holds that request and the reading of the
+key. This file hands the environment bindings to it and reads none of them.
+
+The Worker writes no log line of its own.
 
 Cloudflare runs the top level of this module once, at deploy time, and keeps
 a snapshot of the memory. Each isolate starts from that snapshot. So the
@@ -19,9 +25,13 @@ import uuid
 
 from workers import asgi
 
+from claude_stream import CallFailed, NoKey, open_claude_stream
+from stream_events import timed_stream
+
 # The libraries that Telmi's service will need on this path. The spike loads
-# them and calls none of them. FastAPI is the one exception: it routes
-# `/hello`. This path has no Postgres driver (M0-5 decides on the database).
+# them both. It uses FastAPI for its routes and the Anthropic SDK for the
+# Claude stream. This path has no Postgres driver (M0-5 decides on the
+# database).
 PLANNED_LIBRARIES = ("fastapi", "anthropic")
 
 
@@ -68,21 +78,67 @@ def _hello_body() -> dict:
     }
 
 
-def _fastapi_app():
-    from fastapi import FastAPI
+# The headers of a stream answer. The Worker sets no other header against
+# buffering or compression, so the run shows what the platform does.
+STREAM_MEDIA_TYPE = "text/event-stream"
+STREAM_HEADERS = {"Cache-Control": "no-store"}
 
-    # One endpoint only: the pages of the API documentation are off.
+
+def _fastapi_app():
+    from fastapi import FastAPI, Request
+    from fastapi.responses import JSONResponse, StreamingResponse
+
+    # The pages of the API documentation are off.
     fastapi_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @fastapi_app.get("/hello")
     async def hello() -> dict:
         return _hello_body()
 
+    def not_found() -> JSONResponse:
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+
+    # The two stream routes read no query string, no body and no header of
+    # the request. A query string that is not empty gets HTTP 404.
+
+    @fastapi_app.get("/stream/timed")
+    async def stream_timed(request: Request):
+        if request.url.query:
+            return not_found()
+        return StreamingResponse(
+            timed_stream(), media_type=STREAM_MEDIA_TYPE, headers=STREAM_HEADERS
+        )
+
+    @fastapi_app.get("/stream/claude")
+    async def stream_claude(request: Request):
+        if request.url.query:
+            return not_found()
+        try:
+            # The ASGI server of the Workers runtime puts the environment
+            # bindings of the Worker in the scope. Nothing else of the
+            # request goes to the call.
+            events = await open_claude_stream(request.scope["env"])
+        except NoKey:
+            return JSONResponse({"error": "no-key"}, status_code=503)
+        except CallFailed as failure:
+            body = {
+                "error": "api-error",
+                "type": failure.error_type,
+                "status": failure.status,
+            }
+            return JSONResponse(body, status_code=502)
+        return StreamingResponse(
+            events, media_type=STREAM_MEDIA_TYPE, headers=STREAM_HEADERS
+        )
+
     return fastapi_app
 
 
 async def _plain_app(scope, receive, send) -> None:
-    """The same contract with no framework, for a failed import of FastAPI."""
+    """The hello contract with no framework, for a failed import of FastAPI.
+
+    It has no stream route: `/stream/timed` and `/stream/claude` get HTTP 404.
+    """
     if scope["type"] != "http":
         return
     found = scope["method"] == "GET" and scope["path"] == "/hello"

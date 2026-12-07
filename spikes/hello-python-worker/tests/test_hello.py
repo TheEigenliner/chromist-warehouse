@@ -17,6 +17,7 @@ import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 
@@ -40,12 +41,6 @@ CONTRACT_FIELDS = {
     "imports",
     "python",
 }
-
-
-@pytest.fixture(scope="session")
-def work_copy(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Give one work copy of the Worker's folder, with its tools installed."""
-    return make_work_copy(tmp_path_factory.mktemp("work") / "hello-python-worker")
 
 
 def _free_port() -> int:
@@ -96,17 +91,29 @@ def _stop(proc: subprocess.Popen) -> None:
 
 
 @contextmanager
-def running_worker(work_copy: Path) -> Iterator[str]:
-    """Start one instance of the Worker with the local tool. Give its base URL."""
+def running_worker(
+    work_copy: Path,
+    settings: dict[str, str] | None = None,
+    output: BinaryIO | None = None,
+) -> Iterator[str]:
+    """Start one instance of the Worker with the local tool. Give its base URL.
+
+    `settings` reach the Worker as environment bindings. They go on the
+    command of the local tool, and no file holds them. `output` gets what
+    the tool and the Worker write to standard output and to standard error.
+    """
     port = _free_port()
     command = ["uv", "run", "pywrangler", "dev", "--ip", "127.0.0.1"]
     command += ["--port", str(port), "--inspector-port", str(_free_port())]
+    for name, value in (settings or {}).items():
+        command += ["--var", f"{name}:{value}"]
     proc = subprocess.Popen(
         command,
         cwd=work_copy,
         env=tool_env(),
         stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL if output is None else output,
+        stderr=None if output is None else subprocess.STDOUT,
         start_new_session=True,
     )
     try:
