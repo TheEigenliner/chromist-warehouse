@@ -186,7 +186,7 @@ test("the upstream request of a stream route carries the Accept header, and no o
   const stubAfter = await stub.requests();
   assert.equal(stubAfter.length, stubBefore + 1);
   assert.equal(stubAfter.at(-1).body.model, "claude-haiku-5-5");
-  assert.equal(stubAfter.at(-1).body.max_tokens, 300);
+  assert.equal(stubAfter.at(-1).body.max_tokens, 400);
   assert.equal(other.requests.length, 0);
 });
 

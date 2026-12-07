@@ -13,7 +13,7 @@ Since M0-4 it also answers two stream routes, with the stream contract of the M0
 
 `src/claude_stream.py` is the high-risk code of the Worker: it holds the one request to the Claude API and the reading of the key. `src/sdk_transport.py` is on the path of that request, because it holds the HTTP transport that the SDK gets. The table of [the files](#the-files) names the rest.
 
-The request is fixed in `src/claude_stream.py`: the model `claude-haiku-5-5`, `max_tokens` 300, thinking `disabled`, one message, streaming on, and no retry. The two stream routes read no query string, no body and no header of a request. A query string that is not empty gets HTTP 404.
+The request is fixed in `src/claude_stream.py`: the model `claude-haiku-5-5`, `max_tokens` 400, thinking `disabled`, one message, streaming on, and no retry. The two stream routes read no query string, no body and no header of a request. A query string that is not empty gets HTTP 404.
 
 **The rung of the ladder.** The Worker is on rung 1 of the ladder of the spec: the async client of the Anthropic SDK makes the call, with its streaming call. The `end` event says `client`: `sdk`. The Worker has no second rung in its code.
 
