@@ -17,7 +17,7 @@ Since M0-4 it also answers two stream routes, with the stream contract of the M0
 | `stream_events.py` | The form of an event, and the timed stream |
 | `main.py` | The routes, and the answers before a stream |
 
-The request is fixed in `claude_stream.py`: the model `claude-haiku-5-5`, `max_tokens` 400, thinking `disabled`, one message, streaming on, and no retry. The two stream routes read no query string, no body and no header of a request. A query string that is not empty gets HTTP 404.
+The request is fixed in `claude_stream.py`: the model `claude-haiku-5-5`, `max_tokens` 500, thinking `disabled`, one message, streaming on, and no retry. The two stream routes read no query string, no body and no header of a request. A query string that is not empty gets HTTP 404.
 
 The service reads two settings from the environment of its process, and from nowhere else:
 

@@ -174,7 +174,7 @@ THE_FIXED_REQUEST = {
     "path": "/v1/messages",
     "body": {
         "model": "claude-haiku-5-5",
-        "max_tokens": 400,
+        "max_tokens": 500,
         "thinking": {"type": "disabled"},
         "messages": [
             {

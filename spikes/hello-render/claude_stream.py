@@ -18,7 +18,7 @@ from stream_events import sse_event
 # The one request (M0-4 spec, section 5). It has no system prompt, no tool
 # and no sampling parameter.
 MODEL = "claude-haiku-5-5"
-MAX_TOKENS = 400
+MAX_TOKENS = 500
 PROMPT = "Count from 1 to 60 in words, one number on each line."
 
 # The two settings of the service. Both come from the environment of the
